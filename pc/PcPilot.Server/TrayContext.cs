@@ -82,6 +82,9 @@ internal sealed class TrayContext : ApplicationContext
         _timer = new System.Windows.Forms.Timer { Interval = 600 };
         _timer.Tick += (_, _) => CheckState();
         _timer.Start();
+
+        // Виртуальная камера доступна в Discord/Лолке сразу, как только работает сервер.
+        Task.Run(() => _vcam.EnsureCameraAsync());
     }
 
     private void CheckState()
@@ -100,6 +103,7 @@ internal sealed class TrayContext : ApplicationContext
                 _lastName = display;
                 if (!string.IsNullOrWhiteSpace(name)) _lastName = name;
                 _icon.ShowBalloonTip(4000, "PcPilot", display + " подключён", ToolTipIcon.Info);
+                if (!_vcam.CameraOn) Task.Run(() => _vcam.EnsureCameraAsync());
             }
             else
             {
@@ -120,7 +124,8 @@ internal sealed class TrayContext : ApplicationContext
         {
             _screenWasActive = false;
             if (_viewer.Visible) _viewer.Hide();
-            Task.Run(() => _vcam.StopCameraAsync());
+            // Виртуальную камеру не выключаем: в Discord/Лолке она должна оставаться доступной,
+            // пока нет потока — источник показывает «Ожидание экрана телефона…».
         }
 
         string? msg = Interlocked.Exchange(ref _vcamMessage, null);
@@ -142,6 +147,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         _timer.Stop();
         _timer.Dispose();
+        try { Task.Run(() => _vcam.StopCameraAsync()).Wait(2000); } catch { }
         try { _viewer.CloseForExit(); } catch { }
         _icon.Visible = false;
         _icon.Dispose();
