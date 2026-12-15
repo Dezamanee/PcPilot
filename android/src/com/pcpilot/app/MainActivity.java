@@ -638,7 +638,9 @@ public class MainActivity extends Activity {
             boolean ok = false;
             String name = "";
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/info");
+                String model = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL;
+                URL url = new URL("http://" + h + ":" + p + "/api/info?client=phone&device="
+                        + java.net.URLEncoder.encode(model, "UTF-8"));
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2000);
                 conn.setReadTimeout(2000);

@@ -14,13 +14,15 @@ internal sealed class HttpServer : IDisposable
     };
 
     private readonly TcpListener _listener;
+    private readonly PhonePresence _presence;
     private readonly CancellationTokenSource _cts = new();
 
     public int Port { get; }
 
-    public HttpServer(int port)
+    public HttpServer(int port, PhonePresence presence)
     {
         Port = port;
+        _presence = presence;
         _listener = new TcpListener(IPAddress.Any, port);
     }
 
@@ -56,7 +58,7 @@ internal sealed class HttpServer : IDisposable
                 using var stream = client.GetStream();
                 var request = await ReadRequestAsync(stream);
                 if (request == null) return;
-                var (method, path) = request.Value;
+                var (method, path, query) = request.Value;
 
                 if (method == "OPTIONS")
                 {
@@ -66,9 +68,18 @@ internal sealed class HttpServer : IDisposable
 
                 byte[] body;
                 int status = 200;
+                object phoneState = new { online = _presence.Online, name = _presence.Name };
+
                 switch (path)
                 {
                     case "/api/info":
+                        if (query.TryGetValue("client", out var clientKind)
+                            && clientKind.Equals("phone", StringComparison.OrdinalIgnoreCase))
+                        {
+                            query.TryGetValue("device", out var device);
+                            _presence.Seen(device);
+                            phoneState = new { online = _presence.Online, name = _presence.Name };
+                        }
                         body = JsonSerializer.SerializeToUtf8Bytes(new
                         {
                             service = "pcpilot",
@@ -76,7 +87,8 @@ internal sealed class HttpServer : IDisposable
                             version = Program.Version,
                             port = Port,
                             os = RuntimeInformation.OSDescription,
-                            addresses = NetInfo.AllAddresses()
+                            addresses = NetInfo.AllAddresses(),
+                            phone = phoneState
                         }, JsonOpts);
                         break;
                     case "/api/state":
@@ -84,7 +96,8 @@ internal sealed class HttpServer : IDisposable
                         {
                             service = "pcpilot",
                             name = Environment.MachineName,
-                            version = Program.Version
+                            version = Program.Version,
+                            phone = phoneState
                         }, JsonOpts);
                         break;
                     default:
@@ -101,7 +114,7 @@ internal sealed class HttpServer : IDisposable
         }
     }
 
-    private static async Task<(string method, string path)?> ReadRequestAsync(NetworkStream stream)
+    private static async Task<(string method, string path, Dictionary<string, string> query)?> ReadRequestAsync(NetworkStream stream)
     {
         var buffer = new byte[8192];
         var sb = new StringBuilder();
@@ -122,10 +135,33 @@ internal sealed class HttpServer : IDisposable
         if (first.Length < 2) return null;
 
         string method = first[0].ToUpperInvariant();
-        string path = first[1];
-        int q = path.IndexOf('?');
-        if (q >= 0) path = path.Substring(0, q);
-        return (method, path);
+        string target = first[1];
+        int q = target.IndexOf('?');
+        string path = q >= 0 ? target.Substring(0, q) : target;
+        string queryString = q >= 0 ? target.Substring(q + 1) : "";
+        return (method, path, ParseQuery(queryString));
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(query)) return dict;
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            string key = eq >= 0 ? pair.Substring(0, eq) : pair;
+            string val = eq >= 0 ? pair.Substring(eq + 1) : "";
+            try
+            {
+                key = Uri.UnescapeDataString(key.Replace('+', ' '));
+                val = Uri.UnescapeDataString(val.Replace('+', ' '));
+            }
+            catch
+            {
+            }
+            dict[key] = val;
+        }
+        return dict;
     }
 
     private static int IndexOfHeaderEnd(StringBuilder sb)

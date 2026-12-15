@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
+  "versionCode": 4,
+  "versionName": "1.3",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Подключение к ПК по Wi-Fi: автопоиск ПК в сети, живой статус связи с сервером PcPilot."
+  "notes": "Уведомления на ПК при подключении и отключении телефона; приложение сообщает серверу модель устройства."
 }
