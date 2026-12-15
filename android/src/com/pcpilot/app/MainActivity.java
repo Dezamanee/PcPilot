@@ -59,6 +59,17 @@ public class MainActivity extends Activity {
     private String updateNotes = "";
     private String updateMessage = "Проверка обновлений…";
 
+    private String pcName = "";
+    private TextView pcStatusView;
+    private final android.os.Handler pingHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable pingLoop = new Runnable() {
+        public void run() {
+            if (!host.isEmpty()) ping();
+            pingHandler.postDelayed(this, 4000);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -156,6 +167,7 @@ public class MainActivity extends Activity {
             navItems[i].setBackground(active
                     ? round(0x1A4CC9F0, 12, 0x00000000) : null);
         }
+        pcStatusView = null;
         content.removeAllViews();
         content.addView(tab == 0 ? soundTab()
                 : tab == 1 ? micTab()
@@ -373,6 +385,45 @@ public class MainActivity extends Activity {
         portInput.setPadding(dp(12), dp(10), dp(12), dp(10));
         card.addView(portInput);
 
+        Button find = new Button(this);
+        find.setAllCaps(false);
+        find.setText("Найти ПК в сети");
+        find.setTextColor(TEXT);
+        find.setTextSize(15);
+        find.setBackground(round(0xFF233044, 14, STROKE));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        flp.topMargin = dp(12);
+        find.setOnClickListener(v -> {
+            find.setText("Поиск в сети Wi-Fi…");
+            find.setEnabled(false);
+            new Thread(() -> {
+                Discovery.Found f = Discovery.find(8082, 2500);
+                runOnUiThread(() -> {
+                    find.setEnabled(true);
+                    find.setText("Найти ПК в сети");
+                    if (f == null) {
+                        Toast.makeText(this,
+                                "ПК не найден. Проверьте, что телефон в той же Wi-Fi сети и сервер запущен на ПК",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    host = f.host;
+                    port = f.port;
+                    ip.setText(host);
+                    portInput.setText(String.valueOf(port));
+                    prefs.edit().putString("host", host).putInt("port", port).apply();
+                    connected = false;
+                    pcName = f.name;
+                    setPill("подключение…", MUTED);
+                    if (pcStatusView != null) pcStatusView.setText(connectionLine());
+                    Toast.makeText(this, "Найден ПК: " + f.name, Toast.LENGTH_SHORT).show();
+                    ping();
+                });
+            }).start();
+        });
+        card.addView(find, flp);
+
         Button save = new Button(this);
         save.setAllCaps(false);
         save.setText("Сохранить и проверить");
@@ -388,21 +439,16 @@ public class MainActivity extends Activity {
 
         LinearLayout statusCard = makeCard();
         statusCard.addView(titleText("Состояние"));
-        final TextView status = bodyText("");
+        final TextView status = bodyText(connectionLine());
+        pcStatusView = status;
         statusCard.addView(status);
         box.addView(statusCard, gap(statusCard));
 
         final Runnable refresh = new Runnable() {
             public void run() {
-                status.setText(host.isEmpty()
-                        ? "Адрес ПК не задан."
-                        : (connected
-                            ? "На связи: http://" + host + ":" + port
-                            : "Нет связи с http://" + host + ":" + port
-                              + ". Убедитесь, что сервер запущен на ПК в фоне."));
+                status.setText(connectionLine());
             }
         };
-        refresh.run();
 
         save.setOnClickListener(v -> {
             host = ip.getText().toString().trim();
@@ -564,32 +610,65 @@ public class MainActivity extends Activity {
             pendingInstall = false;
             downloadAndInstall();
         }
+        pingHandler.post(pingLoop);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        pingHandler.removeCallbacks(pingLoop);
     }
 
     // ---------- связь ----------
+    private String connectionLine() {
+        if (host.isEmpty()) return "Адрес ПК не задан. Нажмите «Найти ПК в сети» или впишите IP вручную.";
+        if (connected) {
+            return "На связи" + (pcName.isEmpty() ? "" : " · " + pcName)
+                    + ": http://" + host + ":" + port;
+        }
+        return "Нет связи с http://" + host + ":" + port
+                + ". Убедитесь, что сервер PcPilot запущен на ПК и телефон в той же Wi-Fi сети.";
+    }
+
     private void ping() {
         final String h = host;
         final int p = port;
         if (h.isEmpty()) return;
         new Thread(() -> {
             boolean ok = false;
+            String name = "";
             try {
                 URL url = new URL("http://" + h + ":" + p + "/api/info");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(1500);
-                conn.setReadTimeout(1500);
+                conn.setConnectTimeout(2000);
+                conn.setReadTimeout(2000);
                 conn.setRequestMethod("GET");
-                ok = conn.getResponseCode() == 200;
+                if (conn.getResponseCode() == 200) {
+                    ok = true;
+                    try {
+                        java.io.InputStream in = conn.getInputStream();
+                        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                        byte[] b = new byte[1024];
+                        int n;
+                        while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                        in.close();
+                        org.json.JSONObject o = new org.json.JSONObject(
+                                new String(bo.toByteArray(), "UTF-8"));
+                        name = o.optString("name", "");
+                    } catch (Exception ignored) {
+                    }
+                }
                 conn.disconnect();
             } catch (Exception ignored) {
-                ok = false;
             }
             final boolean result = ok;
+            final String pc = name;
             runOnUiThread(() -> {
                 connected = result;
+                if (result) pcName = pc;
                 setPill(result ? "на связи" : "не подключено",
                         result ? GREEN : MUTED);
-                if (tab == 3) selectTab(3);
+                if (pcStatusView != null) pcStatusView.setText(connectionLine());
             });
         }).start();
     }

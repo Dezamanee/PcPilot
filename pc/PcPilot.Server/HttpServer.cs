@@ -1,0 +1,172 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+
+namespace PcPilot.Server;
+
+internal sealed class HttpServer : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _cts = new();
+
+    public int Port { get; }
+
+    public HttpServer(int port)
+    {
+        Port = port;
+        _listener = new TcpListener(IPAddress.Any, port);
+    }
+
+    public void Start()
+    {
+        _listener.Start();
+        _ = Task.Run(AcceptLoopAsync);
+    }
+
+    private async Task AcceptLoopAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await _listener.AcceptTcpClientAsync(_cts.Token);
+            }
+            catch
+            {
+                break;
+            }
+            _ = Task.Run(() => HandleAsync(client));
+        }
+    }
+
+    private async Task HandleAsync(TcpClient client)
+    {
+        using (client)
+        {
+            try
+            {
+                using var stream = client.GetStream();
+                var request = await ReadRequestAsync(stream);
+                if (request == null) return;
+                var (method, path) = request.Value;
+
+                if (method == "OPTIONS")
+                {
+                    await WriteResponseAsync(stream, 204, null, Array.Empty<byte>());
+                    return;
+                }
+
+                byte[] body;
+                int status = 200;
+                switch (path)
+                {
+                    case "/api/info":
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            service = "pcpilot",
+                            name = Environment.MachineName,
+                            version = Program.Version,
+                            port = Port,
+                            os = RuntimeInformation.OSDescription,
+                            addresses = NetInfo.AllAddresses()
+                        }, JsonOpts);
+                        break;
+                    case "/api/state":
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            service = "pcpilot",
+                            name = Environment.MachineName,
+                            version = Program.Version
+                        }, JsonOpts);
+                        break;
+                    default:
+                        status = 404;
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { error = "not found" }, JsonOpts);
+                        break;
+                }
+
+                await WriteResponseAsync(stream, status, "application/json; charset=utf-8", body);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static async Task<(string method, string path)?> ReadRequestAsync(NetworkStream stream)
+    {
+        var buffer = new byte[8192];
+        var sb = new StringBuilder();
+        int headerEnd = -1;
+        while (headerEnd < 0)
+        {
+            int read = await stream.ReadAsync(buffer, 0, buffer.Length);
+            if (read <= 0) return null;
+            sb.Append(Encoding.ASCII.GetString(buffer, 0, read));
+            headerEnd = IndexOfHeaderEnd(sb);
+            if (sb.Length > 32768) return null;
+        }
+
+        string text = sb.ToString();
+        string head = text.Substring(0, headerEnd);
+        string[] lines = head.Split("\r\n");
+        string[] first = lines[0].Split(' ');
+        if (first.Length < 2) return null;
+
+        string method = first[0].ToUpperInvariant();
+        string path = first[1];
+        int q = path.IndexOf('?');
+        if (q >= 0) path = path.Substring(0, q);
+        return (method, path);
+    }
+
+    private static int IndexOfHeaderEnd(StringBuilder sb)
+    {
+        for (int i = 0; i + 3 < sb.Length; i++)
+        {
+            if (sb[i] == '\r' && sb[i + 1] == '\n' && sb[i + 2] == '\r' && sb[i + 3] == '\n')
+                return i;
+        }
+        return -1;
+    }
+
+    private static async Task WriteResponseAsync(NetworkStream stream, int status, string? contentType, byte[] body)
+    {
+        string reason = status switch
+        {
+            200 => "OK",
+            204 => "No Content",
+            404 => "Not Found",
+            _ => "Error"
+        };
+
+        var header = new StringBuilder();
+        header.Append("HTTP/1.1 ").Append(status).Append(' ').Append(reason).Append("\r\n");
+        if (contentType != null) header.Append("Content-Type: ").Append(contentType).Append("\r\n");
+        header.Append("Content-Length: ").Append(body.Length).Append("\r\n");
+        header.Append("Access-Control-Allow-Origin: *\r\n");
+        header.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+        header.Append("Access-Control-Allow-Headers: Content-Type\r\n");
+        header.Append("Cache-Control: no-store\r\n");
+        header.Append("Connection: close\r\n\r\n");
+
+        byte[] headerBytes = Encoding.ASCII.GetBytes(header.ToString());
+        await stream.WriteAsync(headerBytes, 0, headerBytes.Length);
+        if (body.Length > 0) await stream.WriteAsync(body, 0, body.Length);
+        await stream.FlushAsync();
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        try { _listener.Stop(); } catch { }
+    }
+}

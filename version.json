@@ -1,6 +1,6 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1",
+  "versionCode": 3,
+  "versionName": "1.2",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Добавлено автообновление приложения из GitHub: проверка версии при запуске и кнопка «Проверить обновление» в настройках."
+  "notes": "Подключение к ПК по Wi-Fi: автопоиск ПК в сети, живой статус связи с сервером PcPilot."
 }

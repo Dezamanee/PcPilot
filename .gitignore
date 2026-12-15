@@ -1,6 +1,9 @@
 # Промежуточная сборка
 build/
+pc/**/bin/
+pc/**/obj/
 
 # Ключи и подписи
 *.keystore
 *.idsig
+*.pdb
