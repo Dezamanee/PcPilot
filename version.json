@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
+  "versionCode": 7,
+  "versionName": "1.6",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Новый интерфейс: закруглённые цветные плитки в духе Windows Phone — у звука, микрофона и AMD свои цвета, прямоугольные ползунки."
+  "notes": "Громкость и микрофон ПК теперь управляются по-настоящему: ползунки и плитки «Звук»/«Микрофон» работают и синхронизируются с ПК."
 }

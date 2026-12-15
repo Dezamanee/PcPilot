@@ -4,7 +4,7 @@ namespace PcPilot.Server;
 
 internal static class Program
 {
-    public const string Version = "1.1";
+    public const string Version = "1.2";
     public const int HttpPort = 8081;
     public const int DiscoveryPort = 8082;
 
@@ -19,7 +19,8 @@ internal static class Program
         var presence = new PhonePresence();
         presence.Start();
 
-        var http = new HttpServer(HttpPort, presence);
+        var audio = new AudioController();
+        var http = new HttpServer(HttpPort, presence, audio);
         http.Start();
 
         var discovery = new DiscoveryResponder(DiscoveryPort, HttpPort);

@@ -15,15 +15,30 @@ internal sealed class HttpServer : IDisposable
 
     private readonly TcpListener _listener;
     private readonly PhonePresence _presence;
+    private readonly AudioController _audio;
     private readonly CancellationTokenSource _cts = new();
 
     public int Port { get; }
 
-    public HttpServer(int port, PhonePresence presence)
+    public HttpServer(int port, PhonePresence presence, AudioController audio)
     {
         Port = port;
         _presence = presence;
+        _audio = audio;
         _listener = new TcpListener(IPAddress.Any, port);
+    }
+
+    private object AudioObject()
+    {
+        var s = _audio.GetState();
+        return new
+        {
+            available = s.Volume.HasValue || s.Muted.HasValue || s.Mic.HasValue || s.MicMuted.HasValue,
+            volume = s.Volume,
+            muted = s.Muted,
+            mic = s.Mic,
+            micMuted = s.MicMuted
+        };
     }
 
     public void Start()
@@ -111,6 +126,29 @@ internal sealed class HttpServer : IDisposable
                             ok = true,
                             phone = new { online = _presence.Online, name = _presence.Name }
                         }, JsonOpts);
+                        break;
+                    case "/api/audio":
+                        body = JsonSerializer.SerializeToUtf8Bytes(AudioObject(), JsonOpts);
+                        break;
+                    case "/api/volume":
+                        if (query.TryGetValue("value", out var volStr) && int.TryParse(volStr, out var volVal))
+                            _audio.SetMasterVolume(volVal);
+                        body = JsonSerializer.SerializeToUtf8Bytes(AudioObject(), JsonOpts);
+                        break;
+                    case "/api/mute":
+                        if (query.TryGetValue("value", out var muteStr))
+                            _audio.SetMasterMute(muteStr == "1" || muteStr.Equals("true", StringComparison.OrdinalIgnoreCase));
+                        body = JsonSerializer.SerializeToUtf8Bytes(AudioObject(), JsonOpts);
+                        break;
+                    case "/api/mic":
+                        if (query.TryGetValue("value", out var micStr) && int.TryParse(micStr, out var micVal))
+                            _audio.SetMicVolume(micVal);
+                        body = JsonSerializer.SerializeToUtf8Bytes(AudioObject(), JsonOpts);
+                        break;
+                    case "/api/micmute":
+                        if (query.TryGetValue("value", out var mmStr))
+                            _audio.SetMicMute(mmStr == "1" || mmStr.Equals("true", StringComparison.OrdinalIgnoreCase));
+                        body = JsonSerializer.SerializeToUtf8Bytes(AudioObject(), JsonOpts);
                         break;
                     default:
                         status = 404;

@@ -18,7 +18,7 @@
 
 `dist\server\PcPilot.Server.exe` — фоновый сервер без окна (иконка в трее). Слушает:
 
-- **TCP 8081** — HTTP API: `GET /api/info` возвращает имя ПК, версию и адреса; `GET /api/state`; `GET /api/disconnect?client=phone` — мгновенное отключение. Приложение шлёт `GET /api/info?client=phone&device=<модель>` каждые 4 секунды, пока подключено.
+- **TCP 8081** — HTTP API: `GET /api/info` возвращает имя ПК, версию и адреса; `GET /api/state`; `GET /api/disconnect?client=phone` — мгновенное отключение; `GET /api/audio` — громкость/микрофон ПК; `GET /api/volume?value=0..100`, `/api/mute?value=0|1`, `/api/mic?value=0..100`, `/api/micmute?value=0|1` — управление звуком Windows (NAudio/Core Audio). Приложение шлёт `GET /api/info?client=phone&device=<модель>` каждые 4 секунды, пока подключено.
 - **UDP 8082** — ответ на broadcast `PCPILOT_DISCOVER` (автопоиск ПК из приложения).
 
 Когда телефон появляется в сети или пропадает (нет запросов 12 секунд), сервер показывает уведомление Windows в трее: «<модель> подключён» / «<модель> отключён». Текущий статус — в меню иконки трея.

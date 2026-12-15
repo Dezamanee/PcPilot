@@ -51,6 +51,18 @@ public class MainActivity extends Activity {
     private boolean connected = false;
     private boolean paused = false;
 
+    private boolean audioLoaded = false;
+    private int pcVol = 60;
+    private boolean pcMuted = false;
+    private int pcMic = 70;
+    private boolean pcMicMuted = false;
+    private boolean volDragging = false;
+    private boolean micDragging = false;
+    private SeekBar volSeek;
+    private TextView volPct;
+    private SeekBar micSeek;
+    private TextView micPct;
+
     private boolean updateAvailable = false;
     private boolean updateChecked = false;
     private boolean checkDialogShown = false;
@@ -169,6 +181,10 @@ public class MainActivity extends Activity {
             navItems[i].setBackground(active ? round(ACCENT, 16, 0) : null);
         }
         pcStatusView = null;
+        volSeek = null;
+        volPct = null;
+        micSeek = null;
+        micPct = null;
         content.removeAllViews();
         content.addView(tab == 0 ? soundTab()
                 : tab == 1 ? micTab()
@@ -223,8 +239,8 @@ public class MainActivity extends Activity {
     // ---------- вкладка Звук ----------
     private View soundTab() {
         LinearLayout box = column();
-        int vol = prefs.getInt("vol", 60);
-        boolean mute = prefs.getBoolean("mute", false);
+        int vol = audioLoaded ? pcVol : prefs.getInt("vol", 60);
+        boolean mute = audioLoaded ? pcMuted : prefs.getBoolean("mute", false);
 
         LinearLayout volTile = tile(0xFF2563EB, 176);
         LinearLayout top = rowBox();
@@ -233,16 +249,25 @@ public class MainActivity extends Activity {
         final TextView pctText = tileLabel(vol + "%", 34, 0xFFFFFFFF, true);
         top.addView(pctText);
         volTile.addView(top);
-        volTile.addView(tileLabel("Системные колонки", 12, 0xCCFFFFFF, false));
+        volTile.addView(tileLabel(connected ? "Синхронизация с ПК" : "Нет связи с ПК", 12, 0xCCFFFFFF, false));
 
         SeekBar seek = makeSeek(100, vol, 0xFFFFFFFF, 0x66FFFFFF);
+        volSeek = seek;
+        volPct = pctText;
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 pctText.setText(p + "%");
                 prefs.edit().putInt("vol", p).apply();
+                if (fromUser) pcVol = p;
             }
-            public void onStartTrackingTouch(SeekBar s) { }
-            public void onStopTrackingTouch(SeekBar s) { }
+            public void onStartTrackingTouch(SeekBar s) {
+                volDragging = true;
+            }
+            public void onStopTrackingTouch(SeekBar s) {
+                volDragging = false;
+                pcVol = s.getProgress();
+                sendCommand("/api/volume?value=" + s.getProgress());
+            }
         });
         volTile.addView(seek);
         box.addView(volTile);
@@ -252,9 +277,12 @@ public class MainActivity extends Activity {
         muteTile.addView(tileLabel(mute ? "Без звука" : "Звук включён", 17, 0xFFFFFFFF, true));
         muteTile.addView(tileLabel(mute ? "нажмите, чтобы включить" : "нажмите, чтобы заглушить", 11, 0xCCFFFFFF, false));
         muteTile.setOnClickListener(v -> {
-            boolean nowMute = !prefs.getBoolean("mute", false);
+            boolean nowMute = !(audioLoaded ? pcMuted : prefs.getBoolean("mute", false));
+            pcMuted = nowMute;
+            audioLoaded = true;
             prefs.edit().putBoolean("mute", nowMute).apply();
             Toast.makeText(this, nowMute ? "Звук заглушён" : "Звук включён", Toast.LENGTH_SHORT).show();
+            sendCommand("/api/mute?value=" + (nowMute ? "1" : "0"));
             selectTab(0);
         });
         row.addView(muteTile);
@@ -276,8 +304,8 @@ public class MainActivity extends Activity {
     // ---------- вкладка Микрофон ----------
     private View micTab() {
         LinearLayout box = column();
-        int mic = prefs.getInt("mic", 70);
-        boolean micMute = prefs.getBoolean("micmute", false);
+        int mic = audioLoaded ? pcMic : prefs.getInt("mic", 70);
+        boolean micMute = audioLoaded ? pcMicMuted : prefs.getBoolean("micmute", false);
 
         LinearLayout micTile = tile(0xFF7C3AED, 176);
         LinearLayout top = rowBox();
@@ -286,16 +314,25 @@ public class MainActivity extends Activity {
         final TextView pctText = tileLabel(mic + "%", 34, 0xFFFFFFFF, true);
         top.addView(pctText);
         micTile.addView(top);
-        micTile.addView(tileLabel("Чувствительность", 12, 0xCCFFFFFF, false));
+        micTile.addView(tileLabel(connected ? "Синхронизация с ПК" : "Нет связи с ПК", 12, 0xCCFFFFFF, false));
 
         SeekBar seek = makeSeek(100, mic, 0xFFFFFFFF, 0x66FFFFFF);
+        micSeek = seek;
+        micPct = pctText;
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 pctText.setText(p + "%");
                 prefs.edit().putInt("mic", p).apply();
+                if (fromUser) pcMic = p;
             }
-            public void onStartTrackingTouch(SeekBar s) { }
-            public void onStopTrackingTouch(SeekBar s) { }
+            public void onStartTrackingTouch(SeekBar s) {
+                micDragging = true;
+            }
+            public void onStopTrackingTouch(SeekBar s) {
+                micDragging = false;
+                pcMic = s.getProgress();
+                sendCommand("/api/mic?value=" + s.getProgress());
+            }
         });
         micTile.addView(seek);
         box.addView(micTile);
@@ -305,9 +342,12 @@ public class MainActivity extends Activity {
         toggleTile.addView(tileLabel(micMute ? "Микрофон выключен" : "Микрофон включён", 16, 0xFFFFFFFF, true));
         toggleTile.addView(tileLabel("нажмите, чтобы переключить", 11, 0xCCFFFFFF, false));
         toggleTile.setOnClickListener(v -> {
-            boolean nowMute = !prefs.getBoolean("micmute", false);
+            boolean nowMute = !(audioLoaded ? pcMicMuted : prefs.getBoolean("micmute", false));
+            pcMicMuted = nowMute;
+            audioLoaded = true;
             prefs.edit().putBoolean("micmute", nowMute).apply();
             Toast.makeText(this, nowMute ? "Микрофон заглушён" : "Микрофон включён", Toast.LENGTH_SHORT).show();
+            sendCommand("/api/micmute?value=" + (nowMute ? "1" : "0"));
             selectTab(1);
         });
         row.addView(toggleTile);
@@ -718,8 +758,97 @@ public class MainActivity extends Activity {
                 setPill(result ? "на связи" : "не подключено",
                         result ? GREEN : MUTED);
                 if (pcStatusView != null) pcStatusView.setText(connectionLine());
+                if (result) fetchAudio();
             });
         }).start();
+    }
+
+    // ---------- звук ПК ----------
+    private void fetchAudio() {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused || !connected) return;
+        new Thread(() -> {
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/audio");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(2000);
+                conn.setReadTimeout(2000);
+                if (conn.getResponseCode() == 200) {
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[1024];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    final org.json.JSONObject o = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
+                    runOnUiThread(() -> applyAudioJson(o));
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private void sendCommand(final String path) {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused) return;
+        new Thread(() -> {
+            try {
+                URL url = new URL("http://" + h + ":" + p + path);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(2000);
+                conn.setReadTimeout(2000);
+                if (conn.getResponseCode() == 200) {
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[1024];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    final org.json.JSONObject o = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
+                    runOnUiThread(() -> applyAudioJson(o));
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private void applyAudioJson(org.json.JSONObject o) {
+        if (paused) return;
+        int v = o.optInt("volume", -1);
+        int mi = o.optInt("mic", -1);
+        boolean m = o.optBoolean("muted", pcMuted);
+        boolean mm = o.optBoolean("micMuted", pcMicMuted);
+        boolean stateChanged = !audioLoaded
+                || (o.has("muted") && !o.isNull("muted") && m != pcMuted)
+                || (o.has("micMuted") && !o.isNull("micMuted") && mm != pcMicMuted);
+        if (v >= 0) pcVol = v;
+        if (mi >= 0) pcMic = mi;
+        pcMuted = m;
+        pcMicMuted = mm;
+        audioLoaded = true;
+        prefs.edit().putInt("vol", pcVol).putBoolean("mute", pcMuted)
+                .putInt("mic", pcMic).putBoolean("micmute", pcMicMuted).apply();
+
+        if (stateChanged && (tab == 0 || tab == 1) && !volDragging && !micDragging) {
+            selectTab(tab);
+        } else {
+            applyAudioToViews();
+        }
+    }
+
+    private void applyAudioToViews() {
+        if (volSeek != null && !volDragging) {
+            if (volSeek.getProgress() != pcVol) volSeek.setProgress(pcVol);
+            if (volPct != null) volPct.setText(pcVol + "%");
+        }
+        if (micSeek != null && !micDragging) {
+            if (micSeek.getProgress() != pcMic) micSeek.setProgress(pcMic);
+            if (micPct != null) micPct.setText(pcMic + "%");
+        }
     }
 
     private void toggleConnection() {
