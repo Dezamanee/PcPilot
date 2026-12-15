@@ -8,16 +8,21 @@ internal sealed class TrayContext : ApplicationContext
     private readonly HttpServer _http;
     private readonly DiscoveryResponder _discovery;
     private readonly PhonePresence _presence;
+    private readonly ScreenHub _screen;
+    private readonly ScreenViewerForm _viewer;
     private readonly ToolStripMenuItem _phoneItem;
     private readonly System.Windows.Forms.Timer _timer;
     private bool _wasOnline;
     private string _lastName = "";
+    private bool _screenWasActive;
 
-    public TrayContext(HttpServer http, DiscoveryResponder discovery, PhonePresence presence)
+    public TrayContext(HttpServer http, DiscoveryResponder discovery, PhonePresence presence, ScreenHub screen)
     {
         _http = http;
         _discovery = discovery;
         _presence = presence;
+        _screen = screen;
+        _viewer = new ScreenViewerForm(screen);
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("PcPilot Server — " + NetInfo.PrimaryUrl) { Enabled = false });
@@ -26,6 +31,15 @@ internal sealed class TrayContext : ApplicationContext
         _phoneItem = new ToolStripMenuItem("Телефон: не подключён") { Enabled = false };
         menu.Items.Add(_phoneItem);
         menu.Items.Add(new ToolStripSeparator());
+
+        var screenItem = new ToolStripMenuItem("Экран телефона");
+        screenItem.Click += (_, _) =>
+        {
+            if (_viewer.Visible && _viewer.ContainsFocus) _viewer.Hide();
+            else if (_viewer.Visible) _viewer.Hide();
+            else ShowViewer();
+        };
+        menu.Items.Add(screenItem);
 
         var copy = new ToolStripMenuItem("Копировать адрес");
         copy.Click += (_, _) =>
@@ -52,11 +66,11 @@ internal sealed class TrayContext : ApplicationContext
             "Запущен. Подключение: " + NetInfo.PrimaryUrl, ToolTipIcon.Info);
 
         _timer = new System.Windows.Forms.Timer { Interval = 600 };
-        _timer.Tick += (_, _) => CheckPresence();
+        _timer.Tick += (_, _) => CheckState();
         _timer.Start();
     }
 
-    private void CheckPresence()
+    private void CheckState()
     {
         bool online = _presence.Online;
         string name = _presence.Name;
@@ -79,12 +93,34 @@ internal sealed class TrayContext : ApplicationContext
                 _icon.ShowBalloonTip(4000, "PcPilot", who + " отключён", ToolTipIcon.Warning);
             }
         }
+
+        var (jpeg, age) = _screen.GetLatest();
+        bool active = jpeg != null && age >= 0 && age < 1500;
+        if (active && !_screenWasActive)
+        {
+            _screenWasActive = true;
+            ShowViewer();
+        }
+        else if (!active && _screenWasActive)
+        {
+            _screenWasActive = false;
+            if (_viewer.Visible) _viewer.Hide();
+        }
+    }
+
+    private void ShowViewer()
+    {
+        if (!_viewer.Visible) _viewer.Show();
+        if (_viewer.WindowState == FormWindowState.Minimized) _viewer.WindowState = FormWindowState.Normal;
+        _viewer.BringToFront();
+        _viewer.Activate();
     }
 
     private void ExitApp()
     {
         _timer.Stop();
         _timer.Dispose();
+        try { _viewer.CloseForExit(); } catch { }
         _icon.Visible = false;
         _icon.Dispose();
         _http.Dispose();

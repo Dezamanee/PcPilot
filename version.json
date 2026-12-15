@@ -1,6 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "1.8",
+  "versionCode": 10,
+  "versionName": "1.9",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "AMD подключён: температура, загрузка и частота GPU обновляются в реальном времени, кнопка Radeon Software открывает лаунчер на ПК."
+  "notes": "Новая вкладка «Экран»: кнопка показывает экран телефона в окне на ПК (второй экран для демонстрации, F11 — во весь экран)."
 }

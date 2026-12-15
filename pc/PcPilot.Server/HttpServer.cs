@@ -17,16 +17,18 @@ internal sealed class HttpServer : IDisposable
     private readonly PhonePresence _presence;
     private readonly AudioController _audio;
     private readonly AmdController _amd;
+    private readonly ScreenHub _screen;
     private readonly CancellationTokenSource _cts = new();
 
     public int Port { get; }
 
-    public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd)
+    public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd, ScreenHub screen)
     {
         Port = port;
         _presence = presence;
         _audio = audio;
         _amd = amd;
+        _screen = screen;
         _listener = new TcpListener(IPAddress.Any, port);
     }
 
@@ -88,7 +90,7 @@ internal sealed class HttpServer : IDisposable
                 using var stream = client.GetStream();
                 var request = await ReadRequestAsync(stream);
                 if (request == null) return;
-                var (method, path, query) = request.Value;
+                var (method, path, query, requestBody) = request.Value;
 
                 if (method == "OPTIONS")
                 {
@@ -180,6 +182,34 @@ internal sealed class HttpServer : IDisposable
                         }, JsonOpts);
                         break;
                     }
+                    case "/api/screen/frame":
+                    {
+                        if (method == "POST")
+                        {
+                            if (requestBody.Length > 0) _screen.Push(requestBody);
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
+                            break;
+                        }
+                        var (jpeg, _) = _screen.GetLatest();
+                        if (jpeg == null || jpeg.Length == 0)
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no frame" }, JsonOpts);
+                            status = 404;
+                            break;
+                        }
+                        await WriteResponseAsync(stream, 200, "image/jpeg", jpeg);
+                        return;
+                    }
+                    case "/api/screen/info":
+                    {
+                        var (_, age) = _screen.GetLatest();
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            receiving = age >= 0 && age < 1500,
+                            ageMs = age
+                        }, JsonOpts);
+                        break;
+                    }
                     default:
                         status = 404;
                         body = JsonSerializer.SerializeToUtf8Bytes(new { error = "not found" }, JsonOpts);
@@ -194,32 +224,59 @@ internal sealed class HttpServer : IDisposable
         }
     }
 
-    private static async Task<(string method, string path, Dictionary<string, string> query)?> ReadRequestAsync(NetworkStream stream)
+    private static async Task<(string method, string path, Dictionary<string, string> query, byte[] body)?> ReadRequestAsync(NetworkStream stream)
     {
-        var buffer = new byte[8192];
-        var sb = new StringBuilder();
+        var buffer = new byte[16384];
+        using var ms = new MemoryStream();
         int headerEnd = -1;
         while (headerEnd < 0)
         {
             int read = await stream.ReadAsync(buffer, 0, buffer.Length);
             if (read <= 0) return null;
-            sb.Append(Encoding.ASCII.GetString(buffer, 0, read));
-            headerEnd = IndexOfHeaderEnd(sb);
-            if (sb.Length > 32768) return null;
+            ms.Write(buffer, 0, read);
+            if (ms.Length > 131072) return null;
+            headerEnd = FindHeaderEnd(ms.GetBuffer(), (int)ms.Length);
         }
 
-        string text = sb.ToString();
-        string head = text.Substring(0, headerEnd);
+        byte[] all = ms.ToArray();
+        string head = Encoding.ASCII.GetString(all, 0, headerEnd);
         string[] lines = head.Split("\r\n");
-        string[] first = lines[0].Split(' ');
+        string[] first = lines.Length > 0 ? lines[0].Split(' ') : Array.Empty<string>();
         if (first.Length < 2) return null;
+
+        int contentLength = 0;
+        for (int i = 1; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            int colon = line.IndexOf(':');
+            if (colon > 0 && line.Substring(0, colon).Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            {
+                int.TryParse(line.Substring(colon + 1).Trim(), out contentLength);
+            }
+        }
+        if (contentLength < 0) contentLength = 0;
+        if (contentLength > 8_000_000) return null;
+
+        int bodyStart = headerEnd + 4;
+        int have = all.Length - bodyStart;
+        var body = new byte[contentLength];
+        int copy = Math.Min(have, contentLength);
+        if (copy > 0) Buffer.BlockCopy(all, bodyStart, body, 0, copy);
+        int got = copy;
+        while (got < contentLength)
+        {
+            int read = await stream.ReadAsync(body, got, contentLength - got);
+            if (read <= 0) break;
+            got += read;
+        }
+        if (got < contentLength) Array.Resize(ref body, got);
 
         string method = first[0].ToUpperInvariant();
         string target = first[1];
         int q = target.IndexOf('?');
         string path = q >= 0 ? target.Substring(0, q) : target;
         string queryString = q >= 0 ? target.Substring(q + 1) : "";
-        return (method, path, ParseQuery(queryString));
+        return (method, path, ParseQuery(queryString), body);
     }
 
     private static Dictionary<string, string> ParseQuery(string query)
@@ -244,11 +301,11 @@ internal sealed class HttpServer : IDisposable
         return dict;
     }
 
-    private static int IndexOfHeaderEnd(StringBuilder sb)
+    private static int FindHeaderEnd(byte[] data, int length)
     {
-        for (int i = 0; i + 3 < sb.Length; i++)
+        for (int i = 0; i + 3 < length; i++)
         {
-            if (sb[i] == '\r' && sb[i + 1] == '\n' && sb[i + 2] == '\r' && sb[i + 3] == '\n')
+            if (data[i] == 13 && data[i + 1] == 10 && data[i + 2] == 13 && data[i + 3] == 10)
                 return i;
         }
         return -1;

@@ -2,9 +2,11 @@ package com.pcpilot.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -38,7 +40,8 @@ public class MainActivity extends Activity {
     private static final int GREEN = 0xFF3DDC97;
     private static final int RED = 0xFFFF6B6B;
 
-    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Настройки"};
+    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Настройки"};
+    private static final int REQUEST_SCREEN = 4242;
 
     private SharedPreferences prefs;
     private FrameLayout content;
@@ -184,7 +187,7 @@ public class MainActivity extends Activity {
             final int index = i;
             TextView item = new TextView(this);
             item.setText(TABS[i]);
-            item.setTextSize(13);
+            item.setTextSize(12);
             item.setGravity(Gravity.CENTER);
             item.setPadding(0, dp(12), 0, dp(12));
             item.setLayoutParams(new LinearLayout.LayoutParams(0,
@@ -217,6 +220,7 @@ public class MainActivity extends Activity {
         content.addView(tab == 0 ? soundTab()
                 : tab == 1 ? micTab()
                 : tab == 2 ? amdTab()
+                : tab == 3 ? screenTab()
                 : settingsTab());
         if (index == 2 && connected) fetchAmd();
     }
@@ -404,6 +408,77 @@ public class MainActivity extends Activity {
         box.addView(row, gap(row));
 
         return wrapScroll(box);
+    }
+
+    // ---------- вкладка Экран ----------
+    private View screenTab() {
+        LinearLayout box = column();
+
+        LinearLayout head = tile(0xFF0F766E, 120);
+        head.addView(tileLabel("Экран телефона на ПК", 19, 0xFFFFFFFF, true));
+        head.addView(tileLabel("Трансляция в окне на компьютере — как второй экран", 12, 0xCCFFFFFF, false));
+        box.addView(head);
+
+        LinearLayout card = makeCard();
+        card.addView(titleText(ScreenCastService.Running ? "Трансляция идёт" : "Трансляция выключена"));
+        card.addView(bodyText(ScreenCastService.Running
+                ? "Экран телефона показывается в окне на ПК. Окно можно перетащить на второй монитор, F11 — во весь экран."
+                : "Нажмите «Начать показ экрана» и подтвердите запрос Android — экран телефона откроется в окне на ПК."));
+        Button btn = new Button(this);
+        btn.setAllCaps(false);
+        btn.setText(ScreenCastService.Running ? "Остановить показ" : "Начать показ экрана");
+        btn.setTextSize(16);
+        btn.setTextColor(ScreenCastService.Running ? TEXT : 0xFF062026);
+        btn.setBackground(round(ScreenCastService.Running ? 0xFF3A2430 : ACCENT, 16, STROKE));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        blp.topMargin = dp(16);
+        btn.setOnClickListener(v -> {
+            if (ScreenCastService.Running) {
+                stopService(new Intent(this, ScreenCastService.class));
+                selectTab(3);
+                return;
+            }
+            if (host.isEmpty()) {
+                Toast.makeText(this, "Сначала подключитесь к ПК в «Настройках»", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!connected) {
+                Toast.makeText(this, "Нет связи с ПК — проверьте подключение", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                startActivityForResult(mpm.createScreenCaptureIntent(), REQUEST_SCREEN);
+            } catch (Exception e) {
+                Toast.makeText(this, "Не удалось запустить захват экрана: " + e.getMessage(),
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        card.addView(btn, blp);
+        box.addView(card, gap(card));
+
+        box.addView(noteText("Окно на ПК открывается автоматически при старте трансляции и закрывается при остановке."), gap(box));
+        return wrapScroll(box);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SCREEN) return;
+        if (resultCode == RESULT_OK && data != null) {
+            Intent svc = new Intent(this, ScreenCastService.class);
+            svc.putExtra("code", resultCode);
+            svc.putExtra("data", data);
+            svc.putExtra("host", host);
+            svc.putExtra("port", port);
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
+            else startService(svc);
+            Toast.makeText(this, "Трансляция экрана запускается…", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "Доступ к экрану не выдан", Toast.LENGTH_SHORT).show();
+        }
+        if (tab == 3) selectTab(3);
     }
 
     // ---------- вкладка AMD ----------
@@ -658,7 +733,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSettings() {
-        if (tab == 3) selectTab(3);
+        if (tab == 4) selectTab(4);
     }
 
     private void showUpdateDialog() {
@@ -743,6 +818,7 @@ public class MainActivity extends Activity {
             pendingInstall = false;
             downloadAndInstall();
         }
+        if (tab == 3) selectTab(3);
         pingHandler.post(pingLoop);
     }
 
@@ -1031,14 +1107,14 @@ public class MainActivity extends Activity {
         connected = false;
         setPill("отключено", MUTED);
         sendDisconnect();
-        if (tab == 3) selectTab(3);
+        if (tab == 4) selectTab(4);
         else if (pcStatusView != null) pcStatusView.setText(connectionLine());
     }
 
     private void reconnect() {
         paused = false;
         setPill("подключение…", MUTED);
-        if (tab == 3) selectTab(3);
+        if (tab == 4) selectTab(4);
         ping();
     }
 
