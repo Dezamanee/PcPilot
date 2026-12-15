@@ -17,6 +17,7 @@ internal sealed class HttpServer : IDisposable
     private readonly PhonePresence _presence;
     private readonly AudioController _audio;
     private readonly AmdController _amd;
+    private readonly MouseController _mouse;
     private readonly ScreenHub _screen;
     private readonly VirtualCamBridge _vcam;
     private readonly CancellationTokenSource _cts = new();
@@ -39,15 +40,21 @@ internal sealed class HttpServer : IDisposable
     public int Port { get; }
 
     public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd,
-        ScreenHub screen, VirtualCamBridge vcam)
+        MouseController mouse, ScreenHub screen, VirtualCamBridge vcam)
     {
         Port = port;
         _presence = presence;
         _audio = audio;
         _amd = amd;
+        _mouse = mouse;
         _screen = screen;
         _vcam = vcam;
         _listener = new TcpListener(IPAddress.Any, port);
+    }
+
+    private static int QueryInt(Dictionary<string, string> query, string key)
+    {
+        return query.TryGetValue(key, out var value) && int.TryParse(value, out var parsed) ? parsed : 0;
     }
 
     private object AmdObject()
@@ -59,7 +66,11 @@ internal sealed class HttpServer : IDisposable
             running = s.Running,
             temperature = s.Temperature,
             load = s.Load,
-            clock = s.Clock
+            clock = s.Clock,
+            memClock = s.MemClock,
+            voltage = s.Voltage,
+            fanRpm = s.FanRpm,
+            fanPercent = s.FanPercent
         };
     }
 
@@ -199,6 +210,54 @@ internal sealed class HttpServer : IDisposable
                     case "/api/amd":
                         body = JsonSerializer.SerializeToUtf8Bytes(AmdObject(), JsonOpts);
                         break;
+                    case "/api/amd/settings":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_amd.GetSettings(), JsonOpts);
+                        break;
+                    case "/api/amd/set":
+                    {
+                        if (query.TryGetValue("key", out var key) && query.TryGetValue("value", out var valStr)
+                            && int.TryParse(valStr, out var val))
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(_amd.SetSetting(key, val), JsonOpts);
+                        }
+                        else
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(new
+                            {
+                                ok = false,
+                                error = "Нужны параметры key и value (целое число)"
+                            }, JsonOpts);
+                        }
+                        break;
+                    }
+                    case "/api/mouse/move":
+                    {
+                        _mouse.Move(QueryInt(query, "dx"), QueryInt(query, "dy"));
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
+                        break;
+                    }
+                    case "/api/mouse/click":
+                    {
+                        query.TryGetValue("button", out var button);
+                        bool ok = _mouse.Click(button);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                        break;
+                    }
+                    case "/api/mouse/button":
+                    {
+                        query.TryGetValue("button", out var button);
+                        bool down = query.TryGetValue("down", out var downStr)
+                            && (downStr == "1" || downStr.Equals("true", StringComparison.OrdinalIgnoreCase));
+                        bool ok = _mouse.Button(button, down);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                        break;
+                    }
+                    case "/api/mouse/scroll":
+                    {
+                        bool ok = _mouse.Scroll(QueryInt(query, "delta"));
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                        break;
+                    }
                     case "/api/amd/launch":
                     {
                         bool launched = _amd.Launch();

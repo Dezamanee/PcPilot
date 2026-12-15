@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private static final int GREEN = 0xFF3DDC97;
     private static final int RED = 0xFFFF6B6B;
 
-    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Настройки"};
+    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Настройки"};
     private static final int REQUEST_SCREEN = 4242;
 
     private SharedPreferences prefs;
@@ -69,9 +69,44 @@ public class MainActivity extends Activity {
     private String amdTemp = "—";
     private String amdLoad = "—";
     private String amdClock = "—";
+    private String amdMem = "—";
+    private String amdFan = "—";
+    private String amdVolt = "—";
     private TextView amdTempView;
     private TextView amdLoadView;
     private TextView amdClockView;
+    private TextView amdMemView;
+    private TextView amdFanView;
+    private TextView amdVoltView;
+    private boolean amdSettingsLoaded = false;
+    private boolean amdSettingsUpdating = false;
+    private boolean amdTouching = false;
+    private int amdPowerMin = -50;
+    private int amdPowerMax = 50;
+    private int amdPowerStep = 1;
+    private int amdFanMin = 576;
+    private int amdFanMax = 3200;
+    private int amdFanStep = 1;
+    private int amdTempMin = 35;
+    private int amdTempMax = 85;
+    private int amdMaxTempMin = 35;
+    private int amdMaxTempMax = 85;
+    private int amdAcousticMin = 300;
+    private int amdAcousticMax = 1545;
+    private int amdAcousticStep = 5;
+    private boolean amdFreeSyncSupported = false;
+    private boolean amdFreeSyncEnabled = false;
+    private SeekBar amdPowerSeek;
+    private SeekBar amdFanSeek;
+    private SeekBar amdTempSeek;
+    private SeekBar amdMaxTempSeek;
+    private SeekBar amdAcousticSeek;
+    private TextView amdPowerVal;
+    private TextView amdFanVal;
+    private TextView amdTempVal;
+    private TextView amdMaxTempVal;
+    private TextView amdAcousticVal;
+    private TextView amdFreeSyncVal;
     private long lastVolSendAt = 0;
     private int volSendScheduled = -1;
     private final Runnable volSendTask = new Runnable() {
@@ -101,6 +136,8 @@ public class MainActivity extends Activity {
     private TextView screenStatusView;
     private boolean screenUiRunning;
     private String screenUiStatus = "";
+    private TouchpadView touchpadView;
+    private android.os.Handler mouseHandler;
     private final Runnable screenUiLoop = new Runnable() {
         public void run() {
             refreshScreenUi();
@@ -200,7 +237,8 @@ public class MainActivity extends Activity {
             final int index = i;
             TextView item = new TextView(this);
             item.setText(TABS[i]);
-            item.setTextSize(12);
+            item.setTextSize(11);
+            item.setSingleLine(true);
             item.setGravity(Gravity.CENTER);
             item.setPadding(0, dp(12), 0, dp(12));
             item.setLayoutParams(new LinearLayout.LayoutParams(0,
@@ -229,15 +267,35 @@ public class MainActivity extends Activity {
         amdTempView = null;
         amdLoadView = null;
         amdClockView = null;
+        amdMemView = null;
+        amdFanView = null;
+        amdVoltView = null;
+        amdPowerSeek = null;
+        amdFanSeek = null;
+        amdTempSeek = null;
+        amdMaxTempSeek = null;
+        amdAcousticSeek = null;
+        amdPowerVal = null;
+        amdFanVal = null;
+        amdTempVal = null;
+        amdMaxTempVal = null;
+        amdAcousticVal = null;
+        amdFreeSyncVal = null;
+        amdTouching = false;
         screenBtn = null;
         screenTitleView = null;
         screenStatusView = null;
         pingHandler.removeCallbacks(screenUiLoop);
+        if (touchpadView != null) {
+            touchpadView.cancelGesture();
+            touchpadView = null;
+        }
         content.removeAllViews();
         content.addView(tab == 0 ? soundTab()
                 : tab == 1 ? micTab()
                 : tab == 2 ? amdTab()
                 : tab == 3 ? screenTab()
+                : tab == 4 ? touchpadTab()
                 : settingsTab());
         if (index == 2 && connected) fetchAmd();
         if (index == 3) {
@@ -541,6 +599,12 @@ public class MainActivity extends Activity {
         stats.addView(statTile("Частота", amdLoaded ? amdClock : "—", "МГц", 0xFF9333EA));
         box.addView(stats);
 
+        LinearLayout stats2 = rowBox();
+        stats2.addView(statTile("Память", amdLoaded ? amdMem : "—", "МГц", 0xFF0891B2));
+        stats2.addView(statTile("Вентилятор", amdLoaded ? amdFan : "—", "об/мин", 0xFF0D9488), midParams(118));
+        stats2.addView(statTile("Напряжение", amdLoaded ? amdVolt : "—", "мВ", 0xFF64748B));
+        box.addView(stats2, gap(stats2));
+
         LinearLayout launchTile = tile(0xFFDC2626, 104);
         launchTile.addView(tileLabel("Radeon Software", 19, 0xFFFFFFFF, true));
         launchTile.addView(tileLabel("Открыть лаунчер AMD на ПК", 12, 0xCCFFFFFF, false));
@@ -555,12 +619,144 @@ public class MainActivity extends Activity {
         box.addView(launchTile, gap(launchTile));
 
         LinearLayout quick = rowBox();
-        quick.addView(miniTile("Anti-Lag", true));
-        quick.addView(miniTile("RSR", false), midParams(84));
-        quick.addView(miniTile("FreeSync", false));
+        quick.addView(miniTile("Anti-Lag", "в Radeon Software", true));
+        quick.addView(miniTile("RSR", "в Radeon Software", false), midParams(84));
         box.addView(quick, gap(quick));
 
+        LinearLayout fsTile = tile(amdFreeSyncEnabled ? 0xFF1D4ED8 : 0xFF334155, 96);
+        fsTile.addView(tileLabel("FreeSync", 17, 0xFFFFFFFF, true));
+        TextView fsVal = tileLabel(freeSyncText(), 12, 0xCCFFFFFF, false);
+        amdFreeSyncVal = fsVal;
+        fsTile.addView(fsVal);
+        fsTile.setOnClickListener(v -> toggleFreeSync());
+        box.addView(fsTile, gap(fsTile));
+
+        LinearLayout card = makeCard();
+        card.addView(titleText("Настройки видеокарты"));
+        card.addView(bodyText("Применяются сразу на ПК. Частоты ГП и памяти через PcPilot не меняются — только в Radeon Software."));
+
+        amdPowerVal = addSliderRow(card, "Лимит мощности", "—");
+        amdPowerSeek = makeSeek(100, 50, ACCENT, 0xFF223044);
+        amdPowerSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                int val = amdPowerMin + p * amdPowerStep;
+                if (amdPowerVal != null) amdPowerVal.setText(val + " %");
+            }
+            public void onStartTrackingTouch(SeekBar s) { amdTouching = true; }
+            public void onStopTrackingTouch(SeekBar s) {
+                amdTouching = false;
+                sendAmdSet("power", amdPowerMin + s.getProgress() * amdPowerStep);
+            }
+        });
+        card.addView(amdPowerSeek);
+
+        amdFanVal = addSliderRow(card, "Обороты вентилятора", "—");
+        amdFanSeek = makeSeek(100, 50, ACCENT, 0xFF223044);
+        amdFanSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                int val = amdFanMin + p * amdFanStep;
+                if (amdFanVal != null) amdFanVal.setText(val + " об/мин");
+            }
+            public void onStartTrackingTouch(SeekBar s) { amdTouching = true; }
+            public void onStopTrackingTouch(SeekBar s) {
+                amdTouching = false;
+                sendAmdSet("fanspeed", amdFanMin + s.getProgress() * amdFanStep);
+            }
+        });
+        card.addView(amdFanSeek);
+
+        Button fanAuto = new Button(this);
+        fanAuto.setAllCaps(false);
+        fanAuto.setText("Вентилятор: авторежим");
+        fanAuto.setTextSize(13);
+        fanAuto.setTextColor(TEXT);
+        fanAuto.setBackground(round(FIELD, 12, STROKE));
+        LinearLayout.LayoutParams falp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        falp.topMargin = dp(6);
+        fanAuto.setOnClickListener(v -> sendAmdSet("fanauto", 1));
+        card.addView(fanAuto, falp);
+
+        amdTempVal = addSliderRow(card, "Целевая температура вентилятора", "—");
+        amdTempSeek = makeSeek(50, 25, ACCENT, 0xFF223044);
+        amdTempSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                int val = amdTempMin + p;
+                if (amdTempVal != null) amdTempVal.setText(val + " °C");
+            }
+            public void onStartTrackingTouch(SeekBar s) { amdTouching = true; }
+            public void onStopTrackingTouch(SeekBar s) {
+                amdTouching = false;
+                sendAmdSet("fantemp", amdTempMin + s.getProgress());
+            }
+        });
+        card.addView(amdTempSeek);
+
+        amdMaxTempVal = addSliderRow(card, "Макс. температура", "—");
+        amdMaxTempSeek = makeSeek(50, 25, ACCENT, 0xFF223044);
+        amdMaxTempSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                int val = amdMaxTempMin + p;
+                if (amdMaxTempVal != null) amdMaxTempVal.setText(val + " °C");
+            }
+            public void onStartTrackingTouch(SeekBar s) { amdTouching = true; }
+            public void onStopTrackingTouch(SeekBar s) {
+                amdTouching = false;
+                sendAmdSet("maxtemp", amdMaxTempMin + s.getProgress());
+            }
+        });
+        card.addView(amdMaxTempSeek);
+
+        amdAcousticVal = addSliderRow(card, "Акустический предел (частота ГП)", "—");
+        amdAcousticSeek = makeSeek(100, 50, ACCENT, 0xFF223044);
+        amdAcousticSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                int val = amdAcousticMin + p * amdAcousticStep;
+                if (amdAcousticVal != null) amdAcousticVal.setText(val + " МГц");
+            }
+            public void onStartTrackingTouch(SeekBar s) { amdTouching = true; }
+            public void onStopTrackingTouch(SeekBar s) {
+                amdTouching = false;
+                sendAmdSet("acoustic", amdAcousticMin + s.getProgress() * amdAcousticStep);
+            }
+        });
+        card.addView(amdAcousticSeek);
+
+        box.addView(card, gap(card));
         return wrapScroll(box);
+    }
+
+    private TextView addSliderRow(LinearLayout card, String title, String value) {
+        LinearLayout row = rowBox();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(12);
+        row.setLayoutParams(rlp);
+        row.addView(tileLabel(title, 13, TEXT, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView val = tileLabel(value, 13, ACCENT, true);
+        row.addView(val);
+        card.addView(row);
+        return val;
+    }
+
+    private String freeSyncText() {
+        if (!amdSettingsLoaded) return "загрузка…";
+        if (!amdFreeSyncSupported) return "Монитор не поддерживает FreeSync";
+        return amdFreeSyncEnabled ? "Включён — нажмите, чтобы выключить" : "Выключен — нажмите, чтобы включить";
+    }
+
+    private void toggleFreeSync() {
+        if (!amdSettingsLoaded) {
+            fetchAmd();
+            return;
+        }
+        if (!amdFreeSyncSupported) {
+            Toast.makeText(this, "Монитор не поддерживает FreeSync", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        sendAmdSet("freesync", amdFreeSyncEnabled ? 0 : 1);
     }
 
     private LinearLayout statTile(String name, String value, String unit, int bg) {
@@ -574,12 +770,15 @@ public class MainActivity extends Activity {
         if ("Температура".equals(name)) amdTempView = val;
         else if ("Загрузка".equals(name)) amdLoadView = val;
         else if ("Частота".equals(name)) amdClockView = val;
+        else if ("Память".equals(name)) amdMemView = val;
+        else if ("Вентилятор".equals(name)) amdFanView = val;
+        else if ("Напряжение".equals(name)) amdVoltView = val;
         c.addView(val);
         c.addView(tileLabel(unit, 11, 0xCCFFFFFF, false));
         return c;
     }
 
-    private LinearLayout miniTile(String name, boolean left) {
+    private LinearLayout miniTile(String name, String subtitle, boolean left) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -588,8 +787,96 @@ public class MainActivity extends Activity {
         if (!left) lp.leftMargin = dp(12);
         c.setLayoutParams(lp);
         c.addView(tileLabel(name, 14, 0xFFFFFFFF, true));
-        c.addView(tileLabel("скоро", 11, 0xCCFFFFFF, false));
+        c.addView(tileLabel(subtitle, 11, 0xCCFFFFFF, false));
         return c;
+    }
+
+    // ---------- вкладка Тачпад ----------
+    private void sendMousePath(final String path) {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused || !connected) return;
+        if (mouseHandler == null) {
+            android.os.HandlerThread t = new android.os.HandlerThread("PcPilotMouse");
+            t.start();
+            mouseHandler = new android.os.Handler(t.getLooper());
+        }
+        mouseHandler.post(() -> {
+            try {
+                URL url = new URL("http://" + h + ":" + p + path);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(1500);
+                conn.setReadTimeout(1500);
+                conn.getResponseCode();
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private View touchpadTab() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(12));
+
+        TouchpadView.Listener listener = new TouchpadView.Listener() {
+            @Override
+            public void onMove(int dx, int dy) {
+                sendMousePath("/api/mouse/move?dx=" + dx + "&dy=" + dy);
+            }
+
+            @Override
+            public void onScroll(int delta) {
+                sendMousePath("/api/mouse/scroll?delta=" + delta);
+            }
+
+            @Override
+            public void onClick(String button) {
+                sendMousePath("/api/mouse/click?button=" + button);
+            }
+
+            @Override
+            public void onButton(String button, boolean down) {
+                sendMousePath("/api/mouse/button?button=" + button + "&down=" + (down ? 1 : 0));
+            }
+        };
+
+        touchpadView = new TouchpadView(this, listener);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        box.addView(touchpadView, tlp);
+
+        LinearLayout buttons = rowBox();
+        buttons.addView(clickButton("ЛКМ", "left", true));
+        buttons.addView(clickButton("ПКМ", "right", false));
+        buttons.addView(clickButton("Ср. кнопка", "middle", false));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
+        blp.topMargin = dp(10);
+        box.addView(buttons, blp);
+
+        return box;
+    }
+
+    private Button clickButton(String label, final String button, boolean first) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setText(label);
+        b.setTextSize(15);
+        b.setTextColor(TEXT);
+        b.setBackground(round(CARD, 16, STROKE));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        if (!first) lp.leftMargin = dp(10);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(v -> {
+            if (!connected) {
+                Toast.makeText(this, "Нет связи с ПК — проверьте подключение", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            sendMousePath("/api/mouse/click?button=" + button);
+        });
+        return b;
     }
 
     // ---------- вкладка Настройки ----------
@@ -785,7 +1072,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSettings() {
-        if (tab == 4) selectTab(4);
+        if (tab == 5) selectTab(5);
     }
 
     private void showUpdateDialog() {
@@ -951,28 +1238,46 @@ public class MainActivity extends Activity {
     }
 
     // ---------- AMD ----------
-    private void fetchAmd() {
-        final String h = host;
-        final int p = port;
-        if (h.isEmpty() || paused || !connected) return;
-        new Thread(() -> {
-            try {
-                URL url = new URL("http://" + h + ":" + p + "/api/amd");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(2500);
-                conn.setReadTimeout(2500);
-                if (conn.getResponseCode() == 200) {
-                    java.io.InputStream in = conn.getInputStream();
-                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                    byte[] b = new byte[1024];
-                    int n;
-                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
-                    in.close();
-                    final org.json.JSONObject o = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
-                    runOnUiThread(() -> applyAmdJson(o));
-                }
+    private String httpGetAmd(String path, int timeoutMs) {
+        try {
+            URL url = new URL("http://" + host + ":" + port + path);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            if (conn.getResponseCode() == 200) {
+                java.io.InputStream in = conn.getInputStream();
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[1024];
+                int n;
+                while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                in.close();
                 conn.disconnect();
-            } catch (Exception ignored) {
+                return new String(bo.toByteArray(), "UTF-8");
+            }
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private void fetchAmd() {
+        if (host.isEmpty() || paused || !connected) return;
+        new Thread(() -> {
+            String st = httpGetAmd("/api/amd", 2500);
+            if (st != null) {
+                try {
+                    final org.json.JSONObject o = new org.json.JSONObject(st);
+                    runOnUiThread(() -> applyAmdJson(o));
+                } catch (Exception ignored) {
+                }
+            }
+            String se = httpGetAmd("/api/amd/settings", 3000);
+            if (se != null) {
+                try {
+                    final org.json.JSONObject o = new org.json.JSONObject(se);
+                    runOnUiThread(() -> applyAmdSettingsJson(o));
+                } catch (Exception ignored) {
+                }
             }
         }).start();
     }
@@ -983,9 +1288,144 @@ public class MainActivity extends Activity {
         amdTemp = o.has("temperature") && !o.isNull("temperature") ? String.valueOf(o.optInt("temperature")) : "—";
         amdLoad = o.has("load") && !o.isNull("load") ? String.valueOf(o.optInt("load")) : "—";
         amdClock = o.has("clock") && !o.isNull("clock") ? String.valueOf(o.optInt("clock")) : "—";
+        amdMem = o.has("memClock") && !o.isNull("memClock") ? String.valueOf(o.optInt("memClock")) : "—";
+        amdVolt = o.has("voltage") && !o.isNull("voltage") ? String.valueOf(o.optInt("voltage")) : "—";
+        amdFan = o.has("fanRpm") && !o.isNull("fanRpm") ? String.valueOf(o.optInt("fanRpm")) : "—";
         if (amdTempView != null) amdTempView.setText(amdTemp);
         if (amdLoadView != null) amdLoadView.setText(amdLoad);
         if (amdClockView != null) amdClockView.setText(amdClock);
+        if (amdMemView != null) amdMemView.setText(amdMem);
+        if (amdVoltView != null) amdVoltView.setText(amdVolt);
+        if (amdFanView != null) amdFanView.setText(amdFan);
+    }
+
+    private void applyAmdSettingsJson(org.json.JSONObject o) {
+        if (paused) return;
+        if (!o.optBoolean("ok", true)) {
+            String err = o.isNull("error") ? "" : o.optString("error", "");
+            if (!err.isEmpty()) Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+        }
+        if (!o.optBoolean("available", false)) return;
+        amdSettingsLoaded = true;
+        amdSettingsUpdating = true;
+        try {
+            org.json.JSONObject power = o.optJSONObject("power");
+            if (power != null) {
+                amdPowerMin = power.optInt("min", -50);
+                amdPowerMax = power.optInt("max", 50);
+                amdPowerStep = Math.max(1, power.optInt("step", 1));
+                amdMaxTempMin = power.optInt("maxTempMin", 35);
+                amdMaxTempMax = power.optInt("maxTempMax", 85);
+                if (!amdTouching) {
+                    int val = power.optInt("value", 0);
+                    int pMax = amdPowerMax > amdPowerMin ? (amdPowerMax - amdPowerMin) / amdPowerStep : 0;
+                    if (amdPowerSeek != null) {
+                        amdPowerSeek.setMax(pMax);
+                        amdPowerSeek.setProgress(clampInt((val - amdPowerMin) / amdPowerStep, 0, pMax));
+                    }
+                    if (amdPowerVal != null) amdPowerVal.setText(val + " %");
+                    int mt = power.optInt("maxTemp", 85);
+                    int mtMax = Math.max(1, amdMaxTempMax - amdMaxTempMin);
+                    if (amdMaxTempSeek != null) {
+                        amdMaxTempSeek.setMax(mtMax);
+                        amdMaxTempSeek.setProgress(clampInt(mt - amdMaxTempMin, 0, mtMax));
+                    }
+                    if (amdMaxTempVal != null) amdMaxTempVal.setText(mt + " °C");
+                }
+            }
+            org.json.JSONObject fan = o.optJSONObject("fan");
+            if (fan != null) {
+                amdFanMin = fan.optInt("min", 576);
+                amdFanMax = fan.optInt("max", 3200);
+                amdFanStep = Math.max(1, fan.optInt("step", 1));
+                amdTempMin = fan.optInt("targetTempMin", 35);
+                amdTempMax = fan.optInt("targetTempMax", 85);
+                if (!amdTouching) {
+                    int target = fan.optInt("targetRpm", 0);
+                    boolean manual = fan.optBoolean("manual", false);
+                    int fMax = amdFanMax > amdFanMin ? (amdFanMax - amdFanMin) / amdFanStep : 0;
+                    if (amdFanSeek != null) {
+                        amdFanSeek.setMax(fMax);
+                        amdFanSeek.setProgress(clampInt((target - amdFanMin) / amdFanStep, 0, fMax));
+                    }
+                    if (amdFanVal != null) amdFanVal.setText(target + " об/мин" + (manual ? "" : " (авто)"));
+                    int tt = fan.optInt("targetTemp", 75);
+                    int tMax = Math.max(1, amdTempMax - amdTempMin);
+                    if (amdTempSeek != null) {
+                        amdTempSeek.setMax(tMax);
+                        amdTempSeek.setProgress(clampInt(tt - amdTempMin, 0, tMax));
+                    }
+                    if (amdTempVal != null) amdTempVal.setText(tt + " °C");
+                }
+            }
+            org.json.JSONObject gpu = o.optJSONObject("gpu");
+            if (gpu != null) {
+                amdAcousticMin = gpu.optInt("acousticMin", 300);
+                amdAcousticMax = gpu.optInt("acousticMax", 1545);
+                amdAcousticStep = Math.max(1, gpu.optInt("acousticStep", 5));
+                if (!amdTouching) {
+                    int ac = gpu.optInt("acoustic", 1545);
+                    int aMax = amdAcousticMax > amdAcousticMin ? (amdAcousticMax - amdAcousticMin) / amdAcousticStep : 0;
+                    if (amdAcousticSeek != null) {
+                        amdAcousticSeek.setMax(aMax);
+                        amdAcousticSeek.setProgress(clampInt((ac - amdAcousticMin) / amdAcousticStep, 0, aMax));
+                    }
+                    if (amdAcousticVal != null) amdAcousticVal.setText(ac + " МГц");
+                }
+            }
+            org.json.JSONObject fs = o.optJSONObject("freesync");
+            if (fs != null) {
+                amdFreeSyncSupported = fs.optBoolean("supported", false);
+                amdFreeSyncEnabled = fs.optBoolean("enabled", false);
+                if (amdFreeSyncVal != null) amdFreeSyncVal.setText(freeSyncText());
+            }
+        } finally {
+            amdSettingsUpdating = false;
+        }
+    }
+
+    private int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private void sendAmdSet(final String key, final int value) {
+        if (host.isEmpty() || paused || !connected) {
+            Toast.makeText(this, "Нет связи с ПК", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String h = host;
+        final int p = port;
+        new Thread(() -> {
+            String resp = null;
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/amd/set?key=" + key + "&value=" + value);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(6000);
+                if (conn.getResponseCode() == 200) {
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[1024];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    resp = new String(bo.toByteArray(), "UTF-8");
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+            final String body = resp;
+            runOnUiThread(() -> {
+                if (body == null) {
+                    Toast.makeText(this, "Не удалось отправить настройку на ПК", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    applyAmdSettingsJson(new org.json.JSONObject(body));
+                } catch (Exception ignored) {
+                }
+            });
+        }).start();
     }
 
     private void sendAmdLaunch() {
@@ -1167,14 +1607,14 @@ public class MainActivity extends Activity {
         connected = false;
         setPill("отключено", MUTED);
         sendDisconnect();
-        if (tab == 4) selectTab(4);
+        if (tab == 5) selectTab(5);
         else if (pcStatusView != null) pcStatusView.setText(connectionLine());
     }
 
     private void reconnect() {
         paused = false;
         setPill("подключение…", MUTED);
-        if (tab == 4) selectTab(4);
+        if (tab == 5) selectTab(5);
         ping();
     }
 
