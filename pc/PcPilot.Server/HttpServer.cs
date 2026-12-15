@@ -24,8 +24,17 @@ internal sealed class HttpServer : IDisposable
     private const string ScreenPageHtml =
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>" +
         "html,body{margin:0;padding:0;background:#000;width:100%;height:100%;overflow:hidden}" +
-        "img{display:block;width:100vw;height:100vh;object-fit:contain}</style></head>" +
-        "<body><img src=\"/api/screen/stream\" alt=\"\"></body></html>";
+        "img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;display:none}" +
+        "#msg{position:absolute;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;" +
+        "justify-content:center;color:#7fa6c7;font:600 44px 'Segoe UI',Arial,sans-serif;text-align:center}" +
+        "</style></head><body><img id=\"f\" alt=\"\">" +
+        "<div id=\"msg\">Ожидание экрана телефона…</div><script>" +
+        "var f=document.getElementById('f'),msg=document.getElementById('msg'),lastOk=0;" +
+        "f.onload=function(){f.style.display='block';msg.style.display='none';lastOk=Date.now();};" +
+        "f.onerror=function(){};" +
+        "setInterval(function(){if(Date.now()-lastOk>2500){f.style.display='none';msg.style.display='flex';}" +
+        "f.src='/api/screen/frame?t='+Date.now();},100);" +
+        "</script></body></html>";
 
     public int Port { get; }
 
@@ -199,8 +208,8 @@ internal sealed class HttpServer : IDisposable
                             body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
                             break;
                         }
-                        var (jpeg, _) = _screen.GetLatest();
-                        if (jpeg == null || jpeg.Length == 0)
+                        var (jpeg, age) = _screen.GetLatest();
+                        if (jpeg == null || jpeg.Length == 0 || age < 0 || age > 3000)
                         {
                             body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no frame" }, JsonOpts);
                             status = 404;
