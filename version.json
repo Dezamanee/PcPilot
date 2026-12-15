@@ -1,6 +1,6 @@
 {
-  "versionCode": 12,
-  "versionName": "1.11",
+  "versionCode": 13,
+  "versionName": "1.12",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Диагностика показа экрана: на вкладке «Экран» виден статус и текст ошибки запуска; приложение сообщает серверу свою версию и статус захвата."
+  "notes": "Исправлен показ экрана: кадры теперь отправляются в фоновом потоке (NetworkOnMainThreadException) — трансляция на ПК и OBS Virtual Camera работает."
 }

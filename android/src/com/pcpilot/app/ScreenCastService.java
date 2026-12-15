@@ -17,6 +17,8 @@ import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
@@ -41,6 +43,8 @@ public class ScreenCastService extends Service {
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
+    private HandlerThread imageThread;
+    private Handler imageHandler;
     private String host = "";
     private int port = 8081;
     private long lastSend = 0;
@@ -158,6 +162,10 @@ public class ScreenCastService extends Service {
         display = projection.createVirtualDisplay("PcPilotScreen", w, h, dm.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, null);
 
+        imageThread = new HandlerThread("PcPilotScreen");
+        imageThread.start();
+        imageHandler = new Handler(imageThread.getLooper());
+
         reader.setOnImageAvailableListener(imageReader -> {
             if (!busy.compareAndSet(false, true)) {
                 Image skip = null;
@@ -181,7 +189,7 @@ public class ScreenCastService extends Service {
                 }
                 busy.set(false);
             }
-        }, null);
+        }, imageHandler);
     }
 
     private byte[] imageToJpeg(Image image, int w, int h) {
@@ -235,6 +243,9 @@ public class ScreenCastService extends Service {
         display = null;
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
         reader = null;
+        try { if (imageThread != null) imageThread.quitSafely(); } catch (Exception ignored) { }
+        imageThread = null;
+        imageHandler = null;
         try {
             if (projection != null) {
                 MediaProjection p = projection;
