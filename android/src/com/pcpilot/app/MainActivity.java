@@ -163,11 +163,10 @@ public class MainActivity extends Activity {
         tab = index;
         for (int i = 0; i < navItems.length; i++) {
             boolean active = i == index;
-            navItems[i].setTextColor(active ? ACCENT : MUTED);
+            navItems[i].setTextColor(active ? 0xFF062026 : MUTED);
             navItems[i].setTypeface(null, active
                     ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            navItems[i].setBackground(active
-                    ? round(0x1A4CC9F0, 12, 0x00000000) : null);
+            navItems[i].setBackground(active ? round(ACCENT, 16, 0) : null);
         }
         pcStatusView = null;
         content.removeAllViews();
@@ -177,18 +176,66 @@ public class MainActivity extends Activity {
                 : settingsTab());
     }
 
+    // ---------- плитки (в духе Windows Phone) ----------
+    private LinearLayout tile(int bgColor, int heightDp) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setPadding(dp(16), dp(14), dp(16), dp(14));
+        t.setBackground(round(bgColor, 24, 0));
+        t.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)));
+        return t;
+    }
+
+    private LinearLayout halfTile(int bgColor, int heightDp, boolean left) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setPadding(dp(14), dp(12), dp(14), dp(12));
+        t.setBackground(round(bgColor, 24, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(heightDp), 1f);
+        if (!left) lp.leftMargin = dp(12);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private LinearLayout rowBox() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        return r;
+    }
+
+    private TextView tileLabel(String text, float size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(null, android.graphics.Typeface.BOLD);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams midParams(int heightDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(heightDp), 1f);
+        lp.leftMargin = dp(12);
+        lp.rightMargin = dp(12);
+        return lp;
+    }
+
     // ---------- вкладка Звук ----------
     private View soundTab() {
         LinearLayout box = column();
         int vol = prefs.getInt("vol", 60);
         boolean mute = prefs.getBoolean("mute", false);
 
-        LinearLayout card = makeCard();
-        LinearLayout row = titleRow("Системная громкость", vol + "%");
-        card.addView(row);
-        final TextView pctText = (TextView) row.getChildAt(1);
+        LinearLayout volTile = tile(0xFF2563EB, 176);
+        LinearLayout top = rowBox();
+        top.addView(tileLabel("Громкость ПК", 15, 0xFFFFFFFF, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView pctText = tileLabel(vol + "%", 34, 0xFFFFFFFF, true);
+        top.addView(pctText);
+        volTile.addView(top);
+        volTile.addView(tileLabel("Системные колонки", 12, 0xCCFFFFFF, false));
 
-        SeekBar seek = makeSeek(100, vol);
+        SeekBar seek = makeSeek(100, vol, 0xFFFFFFFF, 0x66FFFFFF);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 pctText.setText(p + "%");
@@ -197,27 +244,31 @@ public class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s) { }
             public void onStopTrackingTouch(SeekBar s) { }
         });
-        card.addView(seek);
+        volTile.addView(seek);
+        box.addView(volTile);
 
-        Switch sw = new Switch(this);
-        sw.setText("Без звука");
-        sw.setTextColor(TEXT);
-        sw.setTextSize(14);
-        sw.setChecked(mute);
-        sw.setPadding(0, dp(8), 0, 0);
-        sw.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        sw.setOnCheckedChangeListener((b, checked) ->
-                prefs.edit().putBoolean("mute", checked).apply());
-        card.addView(sw);
+        LinearLayout row = rowBox();
+        LinearLayout muteTile = halfTile(mute ? 0xFFB91C1C : 0xFF0D9488, 132, true);
+        muteTile.addView(tileLabel(mute ? "Без звука" : "Звук включён", 17, 0xFFFFFFFF, true));
+        muteTile.addView(tileLabel(mute ? "нажмите, чтобы включить" : "нажмите, чтобы заглушить", 11, 0xCCFFFFFF, false));
+        muteTile.setOnClickListener(v -> {
+            boolean nowMute = !prefs.getBoolean("mute", false);
+            prefs.edit().putBoolean("mute", nowMute).apply();
+            Toast.makeText(this, nowMute ? "Звук заглушён" : "Звук включён", Toast.LENGTH_SHORT).show();
+            selectTab(0);
+        });
+        row.addView(muteTile);
 
-        box.addView(card);
+        LinearLayout appsTile = halfTile(0xFFDB2777, 132, false);
+        appsTile.addView(tileLabel("Приложения", 17, 0xFFFFFFFF, true));
+        appsTile.addView(tileLabel("громкость по программам — скоро", 11, 0xCCFFFFFF, false));
+        row.addView(appsTile);
+        box.addView(row, gap(row));
 
         LinearLayout card2 = makeCard();
         card2.addView(titleText("Приложения"));
-        TextView hint = bodyText("Список программ, их громкость и «выключить звук» появятся здесь после подключения к ПК.");
-        card2.addView(hint);
-        LinearLayout.LayoutParams lp = gap(card2);
-        box.addView(card2, lp);
+        card2.addView(bodyText("Список программ, их громкость и «выключить звук» появятся здесь после подключения к ПК."));
+        box.addView(card2, gap(card2));
 
         return wrapScroll(box);
     }
@@ -228,12 +279,16 @@ public class MainActivity extends Activity {
         int mic = prefs.getInt("mic", 70);
         boolean micMute = prefs.getBoolean("micmute", false);
 
-        LinearLayout card = makeCard();
-        LinearLayout row = titleRow("Чувствительность микрофона", mic + "%");
-        final TextView pctText = (TextView) row.getChildAt(1);
-        card.addView(row);
+        LinearLayout micTile = tile(0xFF7C3AED, 176);
+        LinearLayout top = rowBox();
+        top.addView(tileLabel("Микрофон", 15, 0xFFFFFFFF, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView pctText = tileLabel(mic + "%", 34, 0xFFFFFFFF, true);
+        top.addView(pctText);
+        micTile.addView(top);
+        micTile.addView(tileLabel("Чувствительность", 12, 0xCCFFFFFF, false));
 
-        SeekBar seek = makeSeek(100, mic);
+        SeekBar seek = makeSeek(100, mic, 0xFFFFFFFF, 0x66FFFFFF);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 pctText.setText(p + "%");
@@ -242,34 +297,26 @@ public class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s) { }
             public void onStopTrackingTouch(SeekBar s) { }
         });
-        card.addView(seek);
+        micTile.addView(seek);
+        box.addView(micTile);
 
-        TextView hint = bodyText("Тишина, шумоподавление и выбор устройства захвата — сразу под слайдером после подключения.");
-        card.addView(hint);
-        box.addView(card);
-
-        LinearLayout card2 = makeCard();
-        card2.addView(titleText("Микрофон"));
-        final Button big = new Button(this);
-        big.setAllCaps(false);
-        big.setTextSize(16);
-        big.setText(micMute ? "Микрофон выключен" : "Микрофон включён");
-        big.setTextColor(micMute ? TEXT : 0xFF062026);
-        big.setBackground(round(micMute ? 0xFF2A3547 : ACCENT, 14, STROKE));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        blp.topMargin = dp(12);
-        big.setOnClickListener(v -> {
+        LinearLayout row = rowBox();
+        LinearLayout toggleTile = halfTile(micMute ? 0xFFB91C1C : 0xFF10B981, 132, true);
+        toggleTile.addView(tileLabel(micMute ? "Микрофон выключен" : "Микрофон включён", 16, 0xFFFFFFFF, true));
+        toggleTile.addView(tileLabel("нажмите, чтобы переключить", 11, 0xCCFFFFFF, false));
+        toggleTile.setOnClickListener(v -> {
             boolean nowMute = !prefs.getBoolean("micmute", false);
             prefs.edit().putBoolean("micmute", nowMute).apply();
-            big.setText(nowMute ? "Микрофон выключен" : "Микрофон включён");
-            big.setTextColor(nowMute ? TEXT : 0xFF062026);
-            big.setBackground(round(nowMute ? 0xFF2A3547 : ACCENT, 14, STROKE));
-            Toast.makeText(this, nowMute ? "Микрофон заглушён" : "Микрофон включён",
-                    Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, nowMute ? "Микрофон заглушён" : "Микрофон включён", Toast.LENGTH_SHORT).show();
+            selectTab(1);
         });
-        card2.addView(big);
-        box.addView(card2, gap(card2));
+        row.addView(toggleTile);
+
+        LinearLayout nrTile = halfTile(0xFF334155, 132, false);
+        nrTile.addView(tileLabel("Шумоподавление", 16, 0xFFFFFFFF, true));
+        nrTile.addView(tileLabel("скоро", 11, 0xCCFFFFFF, false));
+        row.addView(nrTile);
+        box.addView(row, gap(row));
 
         return wrapScroll(box);
     }
@@ -278,26 +325,16 @@ public class MainActivity extends Activity {
     private View amdTab() {
         LinearLayout box = column();
 
-        LinearLayout stats = new LinearLayout(this);
-        stats.setOrientation(LinearLayout.HORIZONTAL);
-        stats.addView(statCard("Температура", "—", "°C"));
-        stats.addView(statCard("Загрузка GPU", "—", "%"), gap2());
-        stats.addView(statCard("Частота", "—", "МГц"));
+        LinearLayout stats = rowBox();
+        stats.addView(statTile("Температура", "—", "°C", 0xFFEA580C));
+        stats.addView(statTile("Загрузка", "—", "%", 0xFFDC2626), midParams(118));
+        stats.addView(statTile("Частота", "—", "МГц", 0xFF9333EA));
         box.addView(stats);
 
-        LinearLayout card = makeCard();
-        card.addView(titleText("Radeon Software"));
-        card.addView(bodyText("Открыть лаунчер AMD на компьютере, не подходя к нему. Окно может остаться свёрнутым."));
-        Button launch = new Button(this);
-        launch.setAllCaps(false);
-        launch.setText("Открыть Radeon Software");
-        launch.setTextColor(0xFFFFFFFF);
-        launch.setTextSize(15);
-        launch.setBackground(round(0xFFC8282E, 14, STROKE));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        blp.topMargin = dp(12);
-        launch.setOnClickListener(v -> {
+        LinearLayout launchTile = tile(0xFFDC2626, 104);
+        launchTile.addView(tileLabel("Radeon Software", 19, 0xFFFFFFFF, true));
+        launchTile.addView(tileLabel("Открыть лаунчер AMD на ПК", 12, 0xCCFFFFFF, false));
+        launchTile.setOnClickListener(v -> {
             if (!connected) {
                 Toast.makeText(this, "Сначала подключитесь к ПК во вкладке «Настройки»",
                         Toast.LENGTH_SHORT).show();
@@ -306,51 +343,40 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_SHORT).show();
             }
         });
-        card.addView(launch, blp);
-        box.addView(card, gap(card));
+        box.addView(launchTile, gap(launchTile));
 
-        LinearLayout card2 = makeCard();
-        card2.addView(titleText("Быстрые действия"));
-        card2.addView(bodyText("Anti-Lag, RSR, FreeSync и профили появятся здесь после подключения к серверу."));
-        box.addView(card2, gap(card2));
+        LinearLayout quick = rowBox();
+        quick.addView(miniTile("Anti-Lag", true));
+        quick.addView(miniTile("RSR", false), midParams(84));
+        quick.addView(miniTile("FreeSync", false));
+        box.addView(quick, gap(quick));
 
         return wrapScroll(box);
     }
 
-    private LinearLayout statCard(String name, String value, String unit) {
-        LinearLayout c = makeCard();
-        c.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        c.setPadding(dp(10), dp(12), dp(10), dp(12));
-
-        TextView n = new TextView(this);
-        n.setText(name);
-        n.setTextSize(11);
-        n.setTextColor(MUTED);
-        n.setMaxLines(2);
-        c.addView(n);
-
-        TextView v = new TextView(this);
-        v.setText(value);
-        v.setTextSize(24);
-        v.setTextColor(TEXT);
-        v.setTypeface(null, android.graphics.Typeface.BOLD);
-        c.addView(v);
-
-        TextView u = new TextView(this);
-        u.setText(unit);
-        u.setTextSize(11);
-        u.setTextColor(FAINT);
-        c.addView(u);
+    private LinearLayout statTile(String name, String value, String unit, int bg) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(12), dp(12), dp(12), dp(12));
+        c.setBackground(round(bg, 24, 0));
+        c.setLayoutParams(new LinearLayout.LayoutParams(0, dp(118), 1f));
+        c.addView(tileLabel(name, 11, 0xDDFFFFFF, false));
+        c.addView(tileLabel(value, 26, 0xFFFFFFFF, true));
+        c.addView(tileLabel(unit, 11, 0xCCFFFFFF, false));
         return c;
     }
 
-    private LinearLayout.LayoutParams gap2() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = dp(8);
-        lp.rightMargin = dp(8);
-        return lp;
+    private LinearLayout miniTile(String name, boolean left) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(12), dp(12), dp(12), dp(12));
+        c.setBackground(round(0xFF334155, 24, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(84), 1f);
+        if (!left) lp.leftMargin = dp(12);
+        c.setLayoutParams(lp);
+        c.addView(tileLabel(name, 14, 0xFFFFFFFF, true));
+        c.addView(tileLabel("скоро", 11, 0xCCFFFFFF, false));
+        return c;
     }
 
     // ---------- вкладка Настройки ----------
@@ -770,7 +796,7 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(16), dp(14), dp(16), dp(14));
-        c.setBackground(round(CARD, 16, STROKE));
+        c.setBackground(round(CARD, 22, STROKE));
         return c;
     }
 
@@ -844,14 +870,15 @@ public class MainActivity extends Activity {
         return lp;
     }
 
-    private SeekBar makeSeek(int max, int value) {
+    private SeekBar makeSeek(int max, int value, int progressColor, int trackColor) {
         SeekBar s = new SeekBar(this);
         s.setMax(max);
         s.setProgress(value);
-        s.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        s.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        s.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF243041));
-        s.setPadding(0, dp(10), 0, dp(6));
+        s.setSplitTrack(false);
+        s.setProgressTintList(ColorStateList.valueOf(progressColor));
+        s.setThumbTintList(ColorStateList.valueOf(progressColor));
+        s.setProgressBackgroundTintList(ColorStateList.valueOf(trackColor));
+        s.setPadding(0, dp(10), 0, 0);
         return s;
     }
 

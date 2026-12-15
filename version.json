@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
+  "versionCode": 6,
+  "versionName": "1.5",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Кнопка «Отключиться от ПК» на телефоне — отключает без закрытия приложения, ПК сразу получает уведомление об отключении."
+  "notes": "Новый интерфейс: закруглённые цветные плитки в духе Windows Phone — у звука, микрофона и AMD свои цвета, прямоугольные ползунки."
 }
