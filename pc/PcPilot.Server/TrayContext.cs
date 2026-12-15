@@ -112,20 +112,19 @@ internal sealed class TrayContext : ApplicationContext
             }
         }
 
+        // Окно просмотра не открываем автоматически поверх других окон:
+        // для показа экрана используется отдельная программа PcPilot.PhoneScreen,
+        // а встроенное окно доступно вручную из меню трея «Экран телефона».
         var (jpeg, age) = _screen.GetLatest();
         bool active = jpeg != null && age >= 0 && age < 1000;
         if (active && !_screenWasActive)
         {
             _screenWasActive = true;
-            ShowViewer();
-            Task.Run(() => _vcam.EnsureCameraAsync());
+            if (!_vcam.CameraOn) Task.Run(() => _vcam.EnsureCameraAsync());
         }
-        else if (!active && _screenWasActive)
+        else if (!active)
         {
             _screenWasActive = false;
-            if (_viewer.Visible) _viewer.Hide();
-            // Виртуальную камеру не выключаем: в Discord/Лолке она должна оставаться доступной,
-            // пока нет потока — источник показывает «Ожидание экрана телефона…».
         }
 
         string? msg = Interlocked.Exchange(ref _vcamMessage, null);
