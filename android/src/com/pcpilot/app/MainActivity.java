@@ -62,6 +62,24 @@ public class MainActivity extends Activity {
     private TextView volPct;
     private SeekBar micSeek;
     private TextView micPct;
+    private long lastVolSendAt = 0;
+    private int volSendScheduled = -1;
+    private final Runnable volSendTask = new Runnable() {
+        public void run() {
+            volSendScheduled = -1;
+            lastVolSendAt = System.currentTimeMillis();
+            sendCommand("/api/volume?value=" + pcVol);
+        }
+    };
+    private long lastMicSendAt = 0;
+    private int micSendScheduled = -1;
+    private final Runnable micSendTask = new Runnable() {
+        public void run() {
+            micSendScheduled = -1;
+            lastMicSendAt = System.currentTimeMillis();
+            sendCommand("/api/mic?value=" + pcMic);
+        }
+    };
 
     private boolean updateAvailable = false;
     private boolean updateChecked = false;
@@ -258,7 +276,10 @@ public class MainActivity extends Activity {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 pctText.setText(p + "%");
                 prefs.edit().putInt("vol", p).apply();
-                if (fromUser) pcVol = p;
+                if (fromUser) {
+                    pcVol = p;
+                    sendVolumeLive();
+                }
             }
             public void onStartTrackingTouch(SeekBar s) {
                 volDragging = true;
@@ -266,7 +287,12 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar s) {
                 volDragging = false;
                 pcVol = s.getProgress();
-                sendCommand("/api/volume?value=" + s.getProgress());
+                if (volSendScheduled >= 0) {
+                    pingHandler.removeCallbacks(volSendTask);
+                    volSendScheduled = -1;
+                }
+                lastVolSendAt = System.currentTimeMillis();
+                sendCommand("/api/volume?value=" + pcVol);
             }
         });
         volTile.addView(seek);
@@ -323,7 +349,10 @@ public class MainActivity extends Activity {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 pctText.setText(p + "%");
                 prefs.edit().putInt("mic", p).apply();
-                if (fromUser) pcMic = p;
+                if (fromUser) {
+                    pcMic = p;
+                    sendMicLive();
+                }
             }
             public void onStartTrackingTouch(SeekBar s) {
                 micDragging = true;
@@ -331,7 +360,12 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar s) {
                 micDragging = false;
                 pcMic = s.getProgress();
-                sendCommand("/api/mic?value=" + s.getProgress());
+                if (micSendScheduled >= 0) {
+                    pingHandler.removeCallbacks(micSendTask);
+                    micSendScheduled = -1;
+                }
+                lastMicSendAt = System.currentTimeMillis();
+                sendCommand("/api/mic?value=" + pcMic);
             }
         });
         micTile.addView(seek);
@@ -825,8 +859,25 @@ public class MainActivity extends Activity {
         boolean stateChanged = !audioLoaded
                 || (o.has("muted") && !o.isNull("muted") && m != pcMuted)
                 || (o.has("micMuted") && !o.isNull("micMuted") && mm != pcMicMuted);
-        if (v >= 0) pcVol = v;
-        if (mi >= 0) pcMic = mi;
+        boolean volChangedByServer = v >= 0 && !volDragging && v != pcVol;
+        boolean micChangedByServer = mi >= 0 && !micDragging && mi != pcMic;
+        if (v >= 0 && !volDragging) pcVol = v;
+        if (mi >= 0 && !micDragging) pcMic = mi;
+        if (volChangedByServer || micChangedByServer) {
+            // На ПК меняют громкость — показываем актуальное значение и тихо обновляем ползунок.
+            if (volChangedByServer) {
+                if (volSeek != null && !volDragging) {
+                    volSeek.setProgress(pcVol);
+                    if (volPct != null) volPct.setText(pcVol + "%");
+                }
+            }
+            if (micChangedByServer) {
+                if (micSeek != null && !micDragging) {
+                    micSeek.setProgress(pcMic);
+                    if (micPct != null) micPct.setText(pcMic + "%");
+                }
+            }
+        }
         pcMuted = m;
         pcMicMuted = mm;
         audioLoaded = true;
@@ -848,6 +899,38 @@ public class MainActivity extends Activity {
         if (micSeek != null && !micDragging) {
             if (micSeek.getProgress() != pcMic) micSeek.setProgress(pcMic);
             if (micPct != null) micPct.setText(pcMic + "%");
+        }
+    }
+
+    private void sendVolumeLive() {
+        long now = System.currentTimeMillis();
+        long elapsed = now - lastVolSendAt;
+        if (elapsed >= 70) {
+            lastVolSendAt = now;
+            if (volSendScheduled >= 0) {
+                pingHandler.removeCallbacks(volSendTask);
+                volSendScheduled = -1;
+            }
+            sendCommand("/api/volume?value=" + pcVol);
+        } else if (volSendScheduled < 0) {
+            volSendScheduled = pcVol;
+            pingHandler.postDelayed(volSendTask, 70 - elapsed);
+        }
+    }
+
+    private void sendMicLive() {
+        long now = System.currentTimeMillis();
+        long elapsed = now - lastMicSendAt;
+        if (elapsed >= 70) {
+            lastMicSendAt = now;
+            if (micSendScheduled >= 0) {
+                pingHandler.removeCallbacks(micSendTask);
+                micSendScheduled = -1;
+            }
+            sendCommand("/api/mic?value=" + pcMic);
+        } else if (micSendScheduled < 0) {
+            micSendScheduled = pcMic;
+            pingHandler.postDelayed(micSendTask, 70 - elapsed);
         }
     }
 

@@ -1,6 +1,6 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6",
+  "versionCode": 8,
+  "versionName": "1.7",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Громкость и микрофон ПК теперь управляются по-настоящему: ползунки и плитки «Звук»/«Микрофон» работают и синхронизируются с ПК."
+  "notes": "Плавная регулировка: пока ползунок двигается, громкость на ПК меняется сразу, а не только при отпускании."
 }
