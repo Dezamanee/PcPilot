@@ -100,6 +100,18 @@ internal sealed class HttpServer : IDisposable
                             phone = phoneState
                         }, JsonOpts);
                         break;
+                    case "/api/disconnect":
+                        if (query.TryGetValue("client", out var dc)
+                            && dc.Equals("phone", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _presence.Offline();
+                        }
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = true,
+                            phone = new { online = _presence.Online, name = _presence.Name }
+                        }, JsonOpts);
+                        break;
                     default:
                         status = 404;
                         body = JsonSerializer.SerializeToUtf8Bytes(new { error = "not found" }, JsonOpts);

@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
     private String host;
     private int port;
     private boolean connected = false;
+    private boolean paused = false;
 
     private boolean updateAvailable = false;
     private boolean updateChecked = false;
@@ -65,7 +66,7 @@ public class MainActivity extends Activity {
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pingLoop = new Runnable() {
         public void run() {
-            if (!host.isEmpty()) ping();
+            if (!paused && !host.isEmpty()) ping();
             pingHandler.postDelayed(this, 4000);
         }
     };
@@ -129,6 +130,7 @@ public class MainActivity extends Activity {
         statusPill.setTextColor(MUTED);
         statusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
         statusPill.setBackground(round(FIELD, 20, STROKE));
+        statusPill.setOnClickListener(v -> toggleConnection());
         header.addView(statusPill);
 
         return header;
@@ -413,6 +415,7 @@ public class MainActivity extends Activity {
                     ip.setText(host);
                     portInput.setText(String.valueOf(port));
                     prefs.edit().putString("host", host).putInt("port", port).apply();
+                    paused = false;
                     connected = false;
                     pcName = f.name;
                     setPill("подключение…", MUTED);
@@ -442,6 +445,21 @@ public class MainActivity extends Activity {
         final TextView status = bodyText(connectionLine());
         pcStatusView = status;
         statusCard.addView(status);
+
+        Button connBtn = new Button(this);
+        connBtn.setAllCaps(false);
+        connBtn.setText(paused ? "Подключиться" : "Отключиться от ПК");
+        connBtn.setTextColor(paused ? 0xFF062026 : TEXT);
+        connBtn.setTextSize(15);
+        connBtn.setBackground(round(paused ? ACCENT : 0xFF3A2430, 14, STROKE));
+        LinearLayout.LayoutParams connLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        connLp.topMargin = dp(12);
+        connBtn.setOnClickListener(v -> {
+            if (paused) reconnect();
+            else disconnectNow();
+        });
+        statusCard.addView(connBtn, connLp);
         box.addView(statusCard, gap(statusCard));
 
         final Runnable refresh = new Runnable() {
@@ -458,6 +476,7 @@ public class MainActivity extends Activity {
                 port = 8081;
             }
             prefs.edit().putString("host", host).putInt("port", port).apply();
+            paused = false;
             connected = false;
             refresh.run();
             setPill("подключение…", MUTED);
@@ -622,6 +641,7 @@ public class MainActivity extends Activity {
     // ---------- связь ----------
     private String connectionLine() {
         if (host.isEmpty()) return "Адрес ПК не задан. Нажмите «Найти ПК в сети» или впишите IP вручную.";
+        if (paused) return "Отключено от ПК. Нажмите «Подключиться», чтобы снова подключиться.";
         if (connected) {
             return "На связи" + (pcName.isEmpty() ? "" : " · " + pcName)
                     + ": http://" + host + ":" + port;
@@ -633,7 +653,7 @@ public class MainActivity extends Activity {
     private void ping() {
         final String h = host;
         final int p = port;
-        if (h.isEmpty()) return;
+        if (h.isEmpty() || paused) return;
         new Thread(() -> {
             boolean ok = false;
             String name = "";
@@ -666,12 +686,63 @@ public class MainActivity extends Activity {
             final boolean result = ok;
             final String pc = name;
             runOnUiThread(() -> {
+                if (paused) return;
                 connected = result;
                 if (result) pcName = pc;
                 setPill(result ? "на связи" : "не подключено",
                         result ? GREEN : MUTED);
                 if (pcStatusView != null) pcStatusView.setText(connectionLine());
             });
+        }).start();
+    }
+
+    private void toggleConnection() {
+        if (host.isEmpty()) {
+            Toast.makeText(this, "Сначала укажите ПК в «Настройках»", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (paused) {
+            reconnect();
+        } else if (connected) {
+            disconnectNow();
+        } else {
+            setPill("подключение…", MUTED);
+            ping();
+        }
+    }
+
+    private void disconnectNow() {
+        paused = true;
+        connected = false;
+        setPill("отключено", MUTED);
+        sendDisconnect();
+        if (tab == 3) selectTab(3);
+        else if (pcStatusView != null) pcStatusView.setText(connectionLine());
+    }
+
+    private void reconnect() {
+        paused = false;
+        setPill("подключение…", MUTED);
+        if (tab == 3) selectTab(3);
+        ping();
+    }
+
+    private void sendDisconnect() {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                String model = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL;
+                URL url = new URL("http://" + h + ":" + p + "/api/disconnect?client=phone&device="
+                        + java.net.URLEncoder.encode(model, "UTF-8"));
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(1500);
+                conn.setReadTimeout(1500);
+                conn.getResponseCode();
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
         }).start();
     }
 

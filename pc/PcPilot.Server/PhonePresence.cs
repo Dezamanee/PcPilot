@@ -30,6 +30,11 @@ internal sealed class PhonePresence : IDisposable
         }
     }
 
+    public void Offline()
+    {
+        lock (_lock) _online = false;
+    }
+
     public void Start() => _ = Task.Run(WatchAsync);
 
     private async Task WatchAsync()
