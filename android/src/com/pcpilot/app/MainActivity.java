@@ -424,6 +424,8 @@ public class MainActivity extends Activity {
         card.addView(bodyText(ScreenCastService.Running
                 ? "Экран телефона показывается в окне на ПК и доступен как камера «OBS Virtual Camera» — выбери её в Discord или Лолке."
                 : "Нажмите «Начать показ экрана» и подтвердите запрос Android — экран откроется в окне на ПК и включится камера «OBS Virtual Camera» (для Discord и Лолки)."));
+        String st = ScreenCastService.LastStatus;
+        card.addView(bodyText("Статус: " + (st == null || st.isEmpty() ? "—" : st)));
         Button btn = new Button(this);
         btn.setAllCaps(false);
         btn.setText(ScreenCastService.Running ? "Остановить показ" : "Начать показ экрана");
@@ -849,8 +851,14 @@ public class MainActivity extends Activity {
             String name = "";
             try {
                 String model = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL;
+                String appVer = "";
+                try {
+                    appVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                } catch (Exception ignored) {
+                }
                 URL url = new URL("http://" + h + ":" + p + "/api/info?client=phone&device="
-                        + java.net.URLEncoder.encode(model, "UTF-8"));
+                        + java.net.URLEncoder.encode(model, "UTF-8")
+                        + "&ver=" + java.net.URLEncoder.encode(appVer == null ? "" : appVer, "UTF-8"));
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2000);
                 conn.setReadTimeout(2000);

@@ -118,7 +118,12 @@ internal sealed class HttpServer : IDisposable
 
                 byte[] body;
                 int status = 200;
-                object phoneState = new { online = _presence.Online, name = _presence.Name };
+                object phoneState = new
+                {
+                    online = _presence.Online,
+                    name = _presence.Name,
+                    version = _presence.AppVersion
+                };
 
                 switch (path)
                 {
@@ -127,8 +132,14 @@ internal sealed class HttpServer : IDisposable
                             && clientKind.Equals("phone", StringComparison.OrdinalIgnoreCase))
                         {
                             query.TryGetValue("device", out var device);
-                            _presence.Seen(device);
-                            phoneState = new { online = _presence.Online, name = _presence.Name };
+                            query.TryGetValue("ver", out var appVer);
+                            _presence.Seen(device, appVer);
+                            phoneState = new
+                            {
+                                online = _presence.Online,
+                                name = _presence.Name,
+                                version = _presence.AppVersion
+                            };
                         }
                         body = JsonSerializer.SerializeToUtf8Bytes(new
                         {
@@ -221,14 +232,23 @@ internal sealed class HttpServer : IDisposable
                     case "/api/screen/info":
                     {
                         var (_, age) = _screen.GetLatest();
+                        var (report, reportAge) = _screen.GetReport();
                         body = JsonSerializer.SerializeToUtf8Bytes(new
                         {
                             receiving = age >= 0 && age < 1500,
                             ageMs = age,
-                            cameraOn = _vcam.CameraOn
+                            cameraOn = _vcam.CameraOn,
+                            report,
+                            reportAgeMs = reportAge,
+                            phoneVersion = _presence.AppVersion
                         }, JsonOpts);
                         break;
                     }
+                    case "/api/screen/report":
+                        if (query.TryGetValue("msg", out var reportMsg))
+                            _screen.Report(reportMsg);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
+                        break;
                     case "/screen":
                         await WriteResponseAsync(stream, 200, "text/html; charset=utf-8",
                             Encoding.UTF8.GetBytes(ScreenPageHtml));

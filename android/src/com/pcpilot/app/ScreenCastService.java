@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ScreenCastService extends Service {
 
     public static volatile boolean Running = false;
+    public static volatile String LastStatus = "";
 
     private static final String CHANNEL = "screencast";
     private static final int NOTIF_ID = 7;
@@ -43,6 +44,7 @@ public class ScreenCastService extends Service {
     private String host = "";
     private int port = 8081;
     private long lastSend = 0;
+    private boolean sendErrorReported = false;
     private final AtomicBoolean busy = new AtomicBoolean(false);
 
     @Override
@@ -55,19 +57,20 @@ public class ScreenCastService extends Service {
         Intent data = intent.getParcelableExtra("data");
         String h = intent.getStringExtra("host");
         int p = intent.getIntExtra("port", 8081);
-        if (data == null || h == null || h.isEmpty()) {
+        host = h == null ? "" : h;
+        port = p;
+        if (data == null || host.isEmpty()) {
+            report("ошибка: нет разрешения на захват экрана (data=null)");
             stopSelf();
             return START_NOT_STICKY;
         }
-        host = h;
-        port = p;
-
-        startForegroundSafe(buildNotification());
 
         try {
+            startForegroundSafe(buildNotification());
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             projection = mpm.getMediaProjection(code, data);
             if (projection == null) {
+                report("ошибка: MediaProjection = null");
                 stopSelf();
                 return START_NOT_STICKY;
             }
@@ -79,10 +82,33 @@ public class ScreenCastService extends Service {
             }, null);
             startCapture();
             Running = true;
-        } catch (Exception e) {
+            report("показ запущен");
+        } catch (Throwable e) {
+            report("ошибка запуска: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             stopSelf();
         }
         return START_NOT_STICKY;
+    }
+
+    private void report(final String msg) {
+        LastStatus = msg;
+        final String h = host;
+        final int p = port;
+        if (h == null || h.isEmpty()) return;
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/screen/report?msg="
+                        + java.net.URLEncoder.encode(msg == null ? "" : msg, "UTF-8"));
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(1500);
+                conn.setReadTimeout(1500);
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
     }
 
     private void startForegroundSafe(Notification notification) {
@@ -191,7 +217,11 @@ public class ScreenCastService extends Service {
             os.write(jpeg);
             os.close();
             conn.getResponseCode();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            if (!sendErrorReported) {
+                sendErrorReported = true;
+                report("ошибка отправки кадра: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -199,6 +229,7 @@ public class ScreenCastService extends Service {
 
     @Override
     public void onDestroy() {
+        boolean wasRunning = Running;
         Running = false;
         try { if (display != null) display.release(); } catch (Exception ignored) { }
         display = null;
@@ -211,6 +242,7 @@ public class ScreenCastService extends Service {
                 p.stop();
             }
         } catch (Exception ignored) { }
+        if (wasRunning) report("показ остановлен");
         super.onDestroy();
     }
 

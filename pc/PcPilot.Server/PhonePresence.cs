@@ -8,6 +8,7 @@ internal sealed class PhonePresence : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private DateTime _lastSeenUtc = DateTime.MinValue;
     private string _name = "";
+    private string _appVersion = "";
     private bool _online;
 
     public bool Online
@@ -20,11 +21,17 @@ internal sealed class PhonePresence : IDisposable
         get { lock (_lock) return _name; }
     }
 
-    public void Seen(string? name)
+    public string AppVersion
+    {
+        get { lock (_lock) return _appVersion; }
+    }
+
+    public void Seen(string? name, string? version = null)
     {
         lock (_lock)
         {
             if (!string.IsNullOrWhiteSpace(name)) _name = name!.Trim();
+            if (!string.IsNullOrWhiteSpace(version)) _appVersion = version!.Trim();
             _lastSeenUtc = DateTime.UtcNow;
             _online = true;
         }

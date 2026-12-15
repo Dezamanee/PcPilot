@@ -4,7 +4,7 @@ namespace PcPilot.Server;
 
 internal static class Program
 {
-    public const string Version = "1.5";
+    public const string Version = "1.6";
     public const int HttpPort = 8081;
     public const int DiscoveryPort = 8082;
 
