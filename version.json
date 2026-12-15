@@ -1,6 +1,6 @@
 {
-  "versionCode": 13,
-  "versionName": "1.12",
+  "versionCode": 14,
+  "versionName": "1.13",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Исправлен показ экрана: кадры теперь отправляются в фоновом потоке (NetworkOnMainThreadException) — трансляция на ПК и OBS Virtual Camera работает."
+  "notes": "Исправлен показ экрана (кадры уходят в фоне) + быстрая проверка обновлений одновременно по нескольким зеркалам и при возврате в приложение."
 }

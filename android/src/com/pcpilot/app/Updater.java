@@ -21,9 +21,10 @@ public final class Updater {
             "https://cdn.jsdelivr.net/gh/Dezamanee/PcPilot@main/";
 
     private static final String[] VERSION_URLS = {
+            "https://api.github.com/repos/Dezamanee/PcPilot/contents/version.json?ref=main",
             RAW_PREFIX + "version.json",
-            JSD_PREFIX + "version.json",
-            "https://github.com/Dezamanee/PcPilot/raw/main/version.json"
+            "https://github.com/Dezamanee/PcPilot/raw/main/version.json",
+            JSD_PREFIX + "version.json"
     };
 
     public static class Info {
@@ -60,11 +61,14 @@ public final class Updater {
     private static String readText(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(6000);
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(4000);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("Cache-Control", "no-cache");
             c.setRequestProperty("User-Agent", "PcPilot");
+            if (url.contains("api.github.com")) {
+                c.setRequestProperty("Accept", "application/vnd.github.raw+json");
+            }
             if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
             InputStream in = c.getInputStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -79,20 +83,34 @@ public final class Updater {
     }
 
     public static Info fetchLatest() {
-        for (String url : VERSION_URLS) {
-            try {
-                String text = readText(url + "?t=" + System.currentTimeMillis());
-                JSONObject o = new JSONObject(text);
-                Info info = new Info();
-                info.versionCode = o.optInt("versionCode", 0);
-                info.versionName = o.optString("versionName", "");
-                info.apkUrl = o.optString("apkUrl", "");
-                info.notes = o.optString("notes", "");
-                if (info.versionCode > 0) return info;
-            } catch (Exception ignored) {
-            }
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicReference<Info> result =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        for (final String url : VERSION_URLS) {
+            Thread t = new Thread(() -> {
+                try {
+                    String full = url + (url.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+                    String text = readText(full);
+                    JSONObject o = new JSONObject(text);
+                    Info info = new Info();
+                    info.versionCode = o.optInt("versionCode", 0);
+                    info.versionName = o.optString("versionName", "");
+                    info.apkUrl = o.optString("apkUrl", "");
+                    info.notes = o.optString("notes", "");
+                    if (info.versionCode > 0 && result.compareAndSet(null, info)) {
+                        latch.countDown();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            t.setDaemon(true);
+            t.start();
         }
-        return null;
+        try {
+            latch.await(6, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        return result.get();
     }
 
     public static File updateDir(Context ctx) {
@@ -110,9 +128,11 @@ public final class Updater {
 
         String[] candidates;
         if (apkUrl.startsWith(RAW_PREFIX)) {
+            String rel = apkUrl.substring(RAW_PREFIX.length());
             candidates = new String[]{
                     apkUrl,
-                    JSD_PREFIX + apkUrl.substring(RAW_PREFIX.length())
+                    JSD_PREFIX + rel,
+                    "https://github.com/Dezamanee/PcPilot/raw/main/" + rel
             };
         } else {
             candidates = new String[]{apkUrl};
@@ -122,8 +142,8 @@ public final class Updater {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(20000);
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(15000);
                 c.setInstanceFollowRedirects(true);
                 c.setRequestProperty("Cache-Control", "no-cache");
                 c.setRequestProperty("User-Agent", "PcPilot");

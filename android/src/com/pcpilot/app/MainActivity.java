@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
     private boolean updateAvailable = false;
     private boolean updateChecked = false;
     private boolean checkDialogShown = false;
+    private long updateCheckStartedAt = 0;
     private boolean pendingInstall = false;
     private String updateVersion = "";
     private String updateApkUrl = "";
@@ -706,6 +707,7 @@ public class MainActivity extends Activity {
 
     // ---------- автообновление ----------
     private void checkForUpdate() {
+        updateCheckStartedAt = System.currentTimeMillis();
         new Thread(() -> {
             Updater.Info info = Updater.fetchLatest();
             runOnUiThread(() -> {
@@ -725,6 +727,7 @@ public class MainActivity extends Activity {
                         }
                     } else {
                         updateAvailable = false;
+                        checkDialogShown = false;
                         updateMessage = "У вас последняя версия";
                     }
                 }
@@ -821,6 +824,7 @@ public class MainActivity extends Activity {
             downloadAndInstall();
         }
         if (tab == 3) selectTab(3);
+        if (System.currentTimeMillis() - updateCheckStartedAt > 45000) checkForUpdate();
         pingHandler.post(pingLoop);
     }
 
