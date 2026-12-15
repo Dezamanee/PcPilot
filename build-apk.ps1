@@ -16,11 +16,20 @@ if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path "$Out\res\values", "$Out\gen", "$Out\classes", "$Out\dex" | Out-Null
 if (-not (Test-Path $Dist)) { New-Item -ItemType Directory -Force -Path $Dist | Out-Null }
 
-Write-Host "== 2/6 aapt2 compile + link"
+$versionCode = "1"
+$versionName = "1.0"
+$verFile = Join-Path (Split-Path $Src -Parent) "version.json"
+if (Test-Path $verFile) {
+    $ver = Get-Content $verFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $versionCode = [string]$ver.versionCode
+    $versionName = [string]$ver.versionName
+}
+Write-Host "== 2/6 aapt2 compile + link (version $versionName / $versionCode)"
 & "$BuildTools\aapt2.exe" compile -o "$Out\res.zip" --dir "$Src\res"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 & "$BuildTools\aapt2.exe" link -o "$Out\base.apk" -I $Platform --manifest "$Src\AndroidManifest.xml" `
-    -R "$Out\res.zip" --auto-add-overlay --java "$Out\gen" --min-sdk-version 26 --target-sdk-version 34
+    -R "$Out\res.zip" --auto-add-overlay --java "$Out\gen" --min-sdk-version 26 --target-sdk-version 34 `
+    --version-code $versionCode --version-name $versionName
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "== 3/6 javac"
@@ -28,9 +37,13 @@ $sources = @(Get-ChildItem "$Src\src" -Recurse -Filter *.java | ForEach-Object {
 $sources += @(Get-ChildItem "$Out\gen" -Recurse -Filter *.java | ForEach-Object { $_.FullName })
 $argFile = "$Out\javac.txt"
 $sources | Set-Content $argFile -Encoding ASCII
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 & "$JavaHome\bin\javac.exe" -source 8 -target 8 -encoding UTF-8 -Xlint:-options `
     -cp $Platform -d "$Out\classes" "@$argFile" 2>&1 | ForEach-Object { Write-Host $_ }
-if ($LASTEXITCODE -ne 0) { throw "javac failed" }
+$javacCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($javacCode -ne 0) { throw "javac failed" }
 
 Write-Host "== 4/6 d8"
 $classFiles = @(Get-ChildItem "$Out\classes" -Recurse -Filter *.class | ForEach-Object { $_.FullName })
@@ -46,7 +59,9 @@ try {
 if ($LASTEXITCODE -ne 0) { throw "jar update failed" }
 
 Write-Host "== 6/6 zipalign + подпись"
-$ks = "$Out\debug.keystore"
+$KeyDir = Join-Path (Split-Path $Src -Parent) "keys"
+if (-not (Test-Path $KeyDir)) { New-Item -ItemType Directory -Force -Path $KeyDir | Out-Null }
+$ks = Join-Path $KeyDir "pcpilot.jks"
 $keytool = "$JavaHome\bin\keytool.exe"
 if (-not (Test-Path $ks)) {
     $prevEap = $ErrorActionPreference

@@ -1,8 +1,11 @@
 package com.pcpilot.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.net.Uri;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
@@ -47,6 +50,15 @@ public class MainActivity extends Activity {
     private int port;
     private boolean connected = false;
 
+    private boolean updateAvailable = false;
+    private boolean updateChecked = false;
+    private boolean checkDialogShown = false;
+    private boolean pendingInstall = false;
+    private String updateVersion = "";
+    private String updateApkUrl = "";
+    private String updateNotes = "";
+    private String updateMessage = "Проверка обновлений…";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -71,6 +83,7 @@ public class MainActivity extends Activity {
 
         selectTab(0);
         if (!host.isEmpty()) ping();
+        checkForUpdate();
     }
 
     private ViewGroup buildHeader() {
@@ -405,9 +418,152 @@ public class MainActivity extends Activity {
             ping();
         });
 
+        LinearLayout upd = makeCard();
+        upd.addView(titleText("Обновления"));
+        upd.addView(bodyText("Установлена версия " + Updater.installedVersionName(this)));
+        upd.addView(bodyText(updateMessage));
+        Button check = new Button(this);
+        check.setAllCaps(false);
+        check.setText(updateAvailable ? "Скачать и установить" : "Проверить обновление");
+        check.setTextColor(0xFF062026);
+        check.setTextSize(15);
+        check.setBackground(round(ACCENT, 14, STROKE));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        clp.topMargin = dp(12);
+        check.setOnClickListener(v -> {
+            if (updateAvailable) {
+                beginInstall();
+            } else {
+                updateMessage = "Проверка обновлений…";
+                refreshSettings();
+                checkForUpdate();
+            }
+        });
+        upd.addView(check, clp);
+        box.addView(upd, gap(upd));
+
         box.addView(noteText("Сервер на ПК будет работать в фоне, без окна: запустится при входе в Windows и свернётся в трей."), gap(box));
 
         return wrapScroll(box);
+    }
+
+    // ---------- автообновление ----------
+    private void checkForUpdate() {
+        new Thread(() -> {
+            Updater.Info info = Updater.fetchLatest();
+            runOnUiThread(() -> {
+                if (info == null) {
+                    if (!updateAvailable) updateMessage = "Не удалось проверить обновления (нет сети?)";
+                } else {
+                    int current = Updater.installedVersionCode(this);
+                    if (info.versionCode > current) {
+                        updateAvailable = true;
+                        updateVersion = info.versionName;
+                        updateApkUrl = info.apkUrl;
+                        updateNotes = info.notes;
+                        updateMessage = "Доступно обновление " + info.versionName;
+                        if (!checkDialogShown) {
+                            checkDialogShown = true;
+                            showUpdateDialog();
+                        }
+                    } else {
+                        updateAvailable = false;
+                        updateMessage = "У вас последняя версия";
+                    }
+                }
+                updateChecked = true;
+                refreshSettings();
+            });
+        }).start();
+    }
+
+    private void refreshSettings() {
+        if (tab == 3) selectTab(3);
+    }
+
+    private void showUpdateDialog() {
+        String msg = updateNotes == null || updateNotes.isEmpty()
+                ? "Новая версия готова к установке." : updateNotes;
+        new AlertDialog.Builder(this)
+                .setTitle("Доступно обновление PcPilot " + updateVersion)
+                .setMessage(msg)
+                .setPositiveButton("Обновить", (d, w) -> beginInstall())
+                .setNegativeButton("Позже", null)
+                .show();
+    }
+
+    private void beginInstall() {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            pendingInstall = true;
+            Toast.makeText(this,
+                    "Разрешите установку неизвестных приложений для PcPilot",
+                    Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS));
+                } catch (Exception ignored) { }
+            }
+            return;
+        }
+        downloadAndInstall();
+    }
+
+    private void downloadAndInstall() {
+        if (updateApkUrl.isEmpty()) {
+            Toast.makeText(this, "Нет ссылки на обновление", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        updateMessage = "Скачивание обновления…";
+        refreshSettings();
+        new Thread(() -> {
+            final int[] lastPct = {-1};
+            boolean ok = Updater.download(this, updateApkUrl, pct -> {
+                if (pct - lastPct[0] < 5 && pct < 100) return;
+                lastPct[0] = pct;
+                runOnUiThread(() -> {
+                    updateMessage = "Скачивание обновления… " + pct + "%";
+                    refreshSettings();
+                });
+            });
+            runOnUiThread(() -> {
+                if (!ok) {
+                    updateMessage = "Не удалось скачать обновление";
+                    refreshSettings();
+                    Toast.makeText(this, "Не удалось скачать обновление", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                updateMessage = "Загрузка завершена, открываю установщик…";
+                refreshSettings();
+                installApk();
+            });
+        }).start();
+    }
+
+    private void installApk() {
+        try {
+            Uri uri = Uri.parse("content://com.pcpilot.app.files/PcPilot.apk");
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Не удалось открыть установщик: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingInstall && getPackageManager().canRequestPackageInstalls()) {
+            pendingInstall = false;
+            downloadAndInstall();
+        }
     }
 
     // ---------- связь ----------

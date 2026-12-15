@@ -14,6 +14,18 @@
 - Статус подключения в шапке.
 - Значения слайдеров и адрес хранятся в `SharedPreferences` телефона.
 
+## Автообновление
+
+Приложение проверяет `version.json` в этом репозитории при запуске и по кнопке «Проверить обновление» (вкладка «Настройки»). Если `versionCode` в `version.json` больше установленного, приложение скачивает `dist/PcPilot.apk`, открывает системный установщик и обновляется.
+
+Чтобы выпустить новую версию:
+
+1. Поднимите версию в `version.json` (`versionCode` + 1, `versionName`, `notes`).
+2. Соберите APK: `powershell -ExecutionPolicy Bypass -File .\build-apk.ps1`.
+3. Закоммитьте `version.json` и `dist/PcPilot.apk` и запушьте в `main`.
+
+Ключ подписи лежит в `keys/pcpilot.jks` — не теряйте его: без того же ключа Android не поставит обновление поверх установленной версии.
+
 ## Сборка
 
 Требования: JDK 17 и Android SDK (build-tools 34.0.0, platform android-34).
@@ -22,7 +34,7 @@
 powershell -ExecutionPolicy Bypass -File .\build-apk.ps1
 ```
 
-Готовый файл: `dist\PcPilot.apk` (подписан debug-ключом, minSdk 26, package `com.pcpilot.app`).
+Готовый файл: `dist\PcPilot.apk` (minSdk 26, package `com.pcpilot.app`). Версия подставляется из `version.json`.
 
 ## План
 
