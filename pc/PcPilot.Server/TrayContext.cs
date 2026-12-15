@@ -9,20 +9,26 @@ internal sealed class TrayContext : ApplicationContext
     private readonly DiscoveryResponder _discovery;
     private readonly PhonePresence _presence;
     private readonly ScreenHub _screen;
+    private readonly VirtualCamBridge _vcam;
     private readonly ScreenViewerForm _viewer;
     private readonly ToolStripMenuItem _phoneItem;
+    private readonly ToolStripMenuItem _vcamItem;
     private readonly System.Windows.Forms.Timer _timer;
     private bool _wasOnline;
     private string _lastName = "";
     private bool _screenWasActive;
+    private string? _vcamMessage;
 
-    public TrayContext(HttpServer http, DiscoveryResponder discovery, PhonePresence presence, ScreenHub screen)
+    public TrayContext(HttpServer http, DiscoveryResponder discovery, PhonePresence presence,
+        ScreenHub screen, VirtualCamBridge vcam)
     {
         _http = http;
         _discovery = discovery;
         _presence = presence;
         _screen = screen;
+        _vcam = vcam;
         _viewer = new ScreenViewerForm(screen);
+        _vcam.StatusChanged += msg => Interlocked.Exchange(ref _vcamMessage, msg);
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("PcPilot Server — " + NetInfo.PrimaryUrl) { Enabled = false });
@@ -40,6 +46,14 @@ internal sealed class TrayContext : ApplicationContext
             else ShowViewer();
         };
         menu.Items.Add(screenItem);
+
+        _vcamItem = new ToolStripMenuItem("Виртуальная камера (OBS): выкл");
+        _vcamItem.Click += (_, _) =>
+        {
+            if (_vcam.CameraOn) Task.Run(() => _vcam.StopCameraAsync());
+            else Task.Run(() => _vcam.EnsureCameraAsync());
+        };
+        menu.Items.Add(_vcamItem);
 
         var copy = new ToolStripMenuItem("Копировать адрес");
         copy.Click += (_, _) =>
@@ -100,12 +114,20 @@ internal sealed class TrayContext : ApplicationContext
         {
             _screenWasActive = true;
             ShowViewer();
+            Task.Run(() => _vcam.EnsureCameraAsync());
         }
         else if (!active && _screenWasActive)
         {
             _screenWasActive = false;
             if (_viewer.Visible) _viewer.Hide();
+            Task.Run(() => _vcam.StopCameraAsync());
         }
+
+        string? msg = Interlocked.Exchange(ref _vcamMessage, null);
+        if (!string.IsNullOrEmpty(msg))
+            _icon.ShowBalloonTip(4000, "PcPilot", msg!, ToolTipIcon.Info);
+
+        _vcamItem.Text = "Виртуальная камера (OBS): " + (_vcam.CameraOn ? "вкл" : "выкл");
     }
 
     private void ShowViewer()

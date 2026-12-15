@@ -4,7 +4,7 @@ namespace PcPilot.Server;
 
 internal static class Program
 {
-    public const string Version = "1.4";
+    public const string Version = "1.5";
     public const int HttpPort = 8081;
     public const int DiscoveryPort = 8082;
 
@@ -22,12 +22,13 @@ internal static class Program
         var audio = new AudioController();
         var amd = new AmdController();
         var screen = new ScreenHub();
-        var http = new HttpServer(HttpPort, presence, audio, amd, screen);
+        var vcam = new VirtualCamBridge();
+        var http = new HttpServer(HttpPort, presence, audio, amd, screen, vcam);
         http.Start();
 
         var discovery = new DiscoveryResponder(DiscoveryPort, HttpPort);
         discovery.Start();
 
-        Application.Run(new TrayContext(http, discovery, presence, screen));
+        Application.Run(new TrayContext(http, discovery, presence, screen, vcam));
     }
 }

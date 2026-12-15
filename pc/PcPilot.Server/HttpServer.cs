@@ -18,17 +18,26 @@ internal sealed class HttpServer : IDisposable
     private readonly AudioController _audio;
     private readonly AmdController _amd;
     private readonly ScreenHub _screen;
+    private readonly VirtualCamBridge _vcam;
     private readonly CancellationTokenSource _cts = new();
+
+    private const string ScreenPageHtml =
+        "<!doctype html><html><head><meta charset=\"utf-8\"><style>" +
+        "html,body{margin:0;padding:0;background:#000;width:100%;height:100%;overflow:hidden}" +
+        "img{display:block;width:100vw;height:100vh;object-fit:contain}</style></head>" +
+        "<body><img src=\"/api/screen/stream\" alt=\"\"></body></html>";
 
     public int Port { get; }
 
-    public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd, ScreenHub screen)
+    public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd,
+        ScreenHub screen, VirtualCamBridge vcam)
     {
         Port = port;
         _presence = presence;
         _audio = audio;
         _amd = amd;
         _screen = screen;
+        _vcam = vcam;
         _listener = new TcpListener(IPAddress.Any, port);
     }
 
@@ -206,7 +215,43 @@ internal sealed class HttpServer : IDisposable
                         body = JsonSerializer.SerializeToUtf8Bytes(new
                         {
                             receiving = age >= 0 && age < 1500,
-                            ageMs = age
+                            ageMs = age,
+                            cameraOn = _vcam.CameraOn
+                        }, JsonOpts);
+                        break;
+                    }
+                    case "/screen":
+                        await WriteResponseAsync(stream, 200, "text/html; charset=utf-8",
+                            Encoding.UTF8.GetBytes(ScreenPageHtml));
+                        return;
+                    case "/api/screen/stream":
+                        await StreamScreenAsync(stream, _cts.Token);
+                        return;
+                    case "/api/vcam/status":
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            cameraOn = _vcam.CameraOn,
+                            lastError = _vcam.LastError
+                        }, JsonOpts);
+                        break;
+                    case "/api/vcam/start":
+                    {
+                        bool ok = await _vcam.EnsureCameraAsync();
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = ok,
+                            cameraOn = _vcam.CameraOn,
+                            lastError = _vcam.LastError
+                        }, JsonOpts);
+                        break;
+                    }
+                    case "/api/vcam/stop":
+                    {
+                        await _vcam.StopCameraAsync();
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = true,
+                            cameraOn = _vcam.CameraOn
                         }, JsonOpts);
                         break;
                     }
@@ -299,6 +344,41 @@ internal sealed class HttpServer : IDisposable
             dict[key] = val;
         }
         return dict;
+    }
+
+    private async Task StreamScreenAsync(NetworkStream stream, CancellationToken ct)
+    {
+        string header = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
+                        "Cache-Control: no-store\r\nPragma: no-cache\r\nConnection: close\r\n\r\n";
+        byte[] hb = Encoding.ASCII.GetBytes(header);
+        await stream.WriteAsync(hb, 0, hb.Length, ct);
+
+        byte[]? last = null;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var (jpeg, _) = _screen.GetLatest();
+                if (jpeg != null && !ReferenceEquals(jpeg, last))
+                {
+                    last = jpeg;
+                    byte[] ph = Encoding.ASCII.GetBytes(
+                        "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + jpeg.Length + "\r\n\r\n");
+                    await stream.WriteAsync(ph, 0, ph.Length, ct);
+                    await stream.WriteAsync(jpeg, 0, jpeg.Length, ct);
+                    byte[] end = Encoding.ASCII.GetBytes("\r\n");
+                    await stream.WriteAsync(end, 0, end.Length, ct);
+                    await stream.FlushAsync(ct);
+                }
+                else
+                {
+                    await Task.Delay(25, ct);
+                }
+            }
+        }
+        catch
+        {
+        }
     }
 
     private static int FindHeaderEnd(byte[] data, int length)

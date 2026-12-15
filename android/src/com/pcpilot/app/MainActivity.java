@@ -416,14 +416,14 @@ public class MainActivity extends Activity {
 
         LinearLayout head = tile(0xFF0F766E, 120);
         head.addView(tileLabel("Экран телефона на ПК", 19, 0xFFFFFFFF, true));
-        head.addView(tileLabel("Трансляция в окне на компьютере — как второй экран", 12, 0xCCFFFFFF, false));
+        head.addView(tileLabel("Окно на ПК + камера «OBS Virtual Camera» для Discord и Лолки", 12, 0xCCFFFFFF, false));
         box.addView(head);
 
         LinearLayout card = makeCard();
         card.addView(titleText(ScreenCastService.Running ? "Трансляция идёт" : "Трансляция выключена"));
         card.addView(bodyText(ScreenCastService.Running
-                ? "Экран телефона показывается в окне на ПК. Окно можно перетащить на второй монитор, F11 — во весь экран."
-                : "Нажмите «Начать показ экрана» и подтвердите запрос Android — экран телефона откроется в окне на ПК."));
+                ? "Экран телефона показывается в окне на ПК и доступен как камера «OBS Virtual Camera» — выбери её в Discord или Лолке."
+                : "Нажмите «Начать показ экрана» и подтвердите запрос Android — экран откроется в окне на ПК и включится камера «OBS Virtual Camera» (для Discord и Лолки)."));
         Button btn = new Button(this);
         btn.setAllCaps(false);
         btn.setText(ScreenCastService.Running ? "Остановить показ" : "Начать показ экрана");
@@ -458,7 +458,7 @@ public class MainActivity extends Activity {
         card.addView(btn, blp);
         box.addView(card, gap(card));
 
-        box.addView(noteText("Окно на ПК открывается автоматически при старте трансляции и закрывается при остановке."), gap(box));
+        box.addView(noteText("OBS запустится сам в трее и включит виртуальную камеру; при остановке показа камера выключится."), gap(box));
         return wrapScroll(box);
     }
 
