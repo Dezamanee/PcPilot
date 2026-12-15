@@ -249,6 +249,10 @@ internal sealed class HttpServer : IDisposable
                             _screen.Report(reportMsg);
                         body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
                         break;
+                    case "/api/screen/stop":
+                        _screen.Clear();
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
+                        break;
                     case "/screen":
                         await WriteResponseAsync(stream, 200, "text/html; charset=utf-8",
                             Encoding.UTF8.GetBytes(ScreenPageHtml));

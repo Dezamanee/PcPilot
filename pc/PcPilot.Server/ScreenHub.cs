@@ -18,6 +18,15 @@ internal sealed class ScreenHub
         }
     }
 
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _last = null;
+            _lastUtc = DateTime.MinValue;
+        }
+    }
+
     public void Report(string text)
     {
         lock (_lock)

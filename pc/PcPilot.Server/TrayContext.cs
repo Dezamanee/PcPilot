@@ -79,7 +79,7 @@ internal sealed class TrayContext : ApplicationContext
         _icon.ShowBalloonTip(3000, "PcPilot Server",
             "Запущен. Подключение: " + NetInfo.PrimaryUrl, ToolTipIcon.Info);
 
-        _timer = new System.Windows.Forms.Timer { Interval = 600 };
+        _timer = new System.Windows.Forms.Timer { Interval = 300 };
         _timer.Tick += (_, _) => CheckState();
         _timer.Start();
 
@@ -113,7 +113,7 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         var (jpeg, age) = _screen.GetLatest();
-        bool active = jpeg != null && age >= 0 && age < 1500;
+        bool active = jpeg != null && age >= 0 && age < 1000;
         if (active && !_screenWasActive)
         {
             _screenWasActive = true;

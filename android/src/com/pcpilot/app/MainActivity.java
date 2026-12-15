@@ -95,6 +95,18 @@ public class MainActivity extends Activity {
     private boolean updateChecked = false;
     private boolean checkDialogShown = false;
     private long updateCheckStartedAt = 0;
+
+    private Button screenBtn;
+    private TextView screenTitleView;
+    private TextView screenStatusView;
+    private boolean screenUiRunning;
+    private String screenUiStatus = "";
+    private final Runnable screenUiLoop = new Runnable() {
+        public void run() {
+            refreshScreenUi();
+            pingHandler.postDelayed(this, 400);
+        }
+    };
     private boolean pendingInstall = false;
     private String updateVersion = "";
     private String updateApkUrl = "";
@@ -217,6 +229,10 @@ public class MainActivity extends Activity {
         amdTempView = null;
         amdLoadView = null;
         amdClockView = null;
+        screenBtn = null;
+        screenTitleView = null;
+        screenStatusView = null;
+        pingHandler.removeCallbacks(screenUiLoop);
         content.removeAllViews();
         content.addView(tab == 0 ? soundTab()
                 : tab == 1 ? micTab()
@@ -224,6 +240,10 @@ public class MainActivity extends Activity {
                 : tab == 3 ? screenTab()
                 : settingsTab());
         if (index == 2 && connected) fetchAmd();
+        if (index == 3) {
+            refreshScreenUi();
+            pingHandler.post(screenUiLoop);
+        }
     }
 
     // ---------- плитки (в духе Windows Phone) ----------
@@ -421,13 +441,21 @@ public class MainActivity extends Activity {
         box.addView(head);
 
         LinearLayout card = makeCard();
-        card.addView(titleText(ScreenCastService.Running ? "Трансляция идёт" : "Трансляция выключена"));
+        TextView tvTitle = titleText(ScreenCastService.Running ? "Трансляция идёт" : "Трансляция выключена");
+        screenTitleView = tvTitle;
+        card.addView(tvTitle);
         card.addView(bodyText(ScreenCastService.Running
                 ? "Экран телефона показывается в окне на ПК и доступен как камера «OBS Virtual Camera» — выбери её в Discord или Лолке."
                 : "Нажмите «Начать показ экрана» и подтвердите запрос Android — экран откроется в окне на ПК и включится камера «OBS Virtual Camera» (для Discord и Лолки)."));
         String st = ScreenCastService.LastStatus;
-        card.addView(bodyText("Статус: " + (st == null || st.isEmpty() ? "—" : st)));
+        if (st == null) st = "";
+        screenUiStatus = st;
+        TextView tvStatus = bodyText("Статус: " + (st.isEmpty() ? "—" : st));
+        screenStatusView = tvStatus;
+        card.addView(tvStatus);
         Button btn = new Button(this);
+        screenBtn = btn;
+        screenUiRunning = ScreenCastService.Running;
         btn.setAllCaps(false);
         btn.setText(ScreenCastService.Running ? "Остановить показ" : "Начать показ экрана");
         btn.setTextSize(16);
@@ -439,7 +467,6 @@ public class MainActivity extends Activity {
         btn.setOnClickListener(v -> {
             if (ScreenCastService.Running) {
                 stopService(new Intent(this, ScreenCastService.class));
-                selectTab(3);
                 return;
             }
             if (host.isEmpty()) {
@@ -463,6 +490,26 @@ public class MainActivity extends Activity {
 
         box.addView(noteText("OBS запустится сам в трее и включит виртуальную камеру; при остановке показа камера выключится."), gap(box));
         return wrapScroll(box);
+    }
+
+    private void refreshScreenUi() {
+        if (tab != 3 || screenBtn == null) return;
+        boolean running = ScreenCastService.Running;
+        String st = ScreenCastService.LastStatus;
+        if (st == null) st = "";
+        if (running != screenUiRunning) {
+            screenUiRunning = running;
+            screenBtn.setText(running ? "Остановить показ" : "Начать показ экрана");
+            screenBtn.setTextColor(running ? TEXT : 0xFF062026);
+            screenBtn.setBackground(round(running ? 0xFF3A2430 : ACCENT, 16, STROKE));
+            if (screenTitleView != null)
+                screenTitleView.setText(running ? "Трансляция идёт" : "Трансляция выключена");
+        }
+        if (!st.equals(screenUiStatus)) {
+            screenUiStatus = st;
+            if (screenStatusView != null)
+                screenStatusView.setText("Статус: " + (st.isEmpty() ? "—" : st));
+        }
     }
 
     @Override
@@ -832,6 +879,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         pingHandler.removeCallbacks(pingLoop);
+        pingHandler.removeCallbacks(screenUiLoop);
     }
 
     // ---------- связь ----------

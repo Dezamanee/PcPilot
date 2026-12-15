@@ -253,8 +253,30 @@ public class ScreenCastService extends Service {
                 p.stop();
             }
         } catch (Exception ignored) { }
-        if (wasRunning) report("показ остановлен");
+        if (wasRunning) {
+            report("показ остановлен");
+            notifyStopped();
+        }
         super.onDestroy();
+    }
+
+    private void notifyStopped() {
+        final String h = host;
+        final int p = port;
+        if (h == null || h.isEmpty()) return;
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/screen/stop");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(1500);
+                conn.setReadTimeout(1500);
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
     }
 
     @Override
