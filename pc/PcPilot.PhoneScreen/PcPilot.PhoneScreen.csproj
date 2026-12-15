@@ -9,6 +9,7 @@
     <AssemblyName>PcPilot.PhoneScreen</AssemblyName>
     <RootNamespace>PcPilot.PhoneScreen</RootNamespace>
     <Version>1.0.0</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
 
