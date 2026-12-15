@@ -62,6 +62,13 @@ public class MainActivity extends Activity {
     private TextView volPct;
     private SeekBar micSeek;
     private TextView micPct;
+    private boolean amdLoaded = false;
+    private String amdTemp = "—";
+    private String amdLoad = "—";
+    private String amdClock = "—";
+    private TextView amdTempView;
+    private TextView amdLoadView;
+    private TextView amdClockView;
     private long lastVolSendAt = 0;
     private int volSendScheduled = -1;
     private final Runnable volSendTask = new Runnable() {
@@ -203,11 +210,15 @@ public class MainActivity extends Activity {
         volPct = null;
         micSeek = null;
         micPct = null;
+        amdTempView = null;
+        amdLoadView = null;
+        amdClockView = null;
         content.removeAllViews();
         content.addView(tab == 0 ? soundTab()
                 : tab == 1 ? micTab()
                 : tab == 2 ? amdTab()
                 : settingsTab());
+        if (index == 2 && connected) fetchAmd();
     }
 
     // ---------- плитки (в духе Windows Phone) ----------
@@ -400,9 +411,9 @@ public class MainActivity extends Activity {
         LinearLayout box = column();
 
         LinearLayout stats = rowBox();
-        stats.addView(statTile("Температура", "—", "°C", 0xFFEA580C));
-        stats.addView(statTile("Загрузка", "—", "%", 0xFFDC2626), midParams(118));
-        stats.addView(statTile("Частота", "—", "МГц", 0xFF9333EA));
+        stats.addView(statTile("Температура", amdLoaded ? amdTemp : "—", "°C", 0xFFEA580C));
+        stats.addView(statTile("Загрузка", amdLoaded ? amdLoad : "—", "%", 0xFFDC2626), midParams(118));
+        stats.addView(statTile("Частота", amdLoaded ? amdClock : "—", "МГц", 0xFF9333EA));
         box.addView(stats);
 
         LinearLayout launchTile = tile(0xFFDC2626, 104);
@@ -413,8 +424,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Сначала подключитесь к ПК во вкладке «Настройки»",
                         Toast.LENGTH_SHORT).show();
             } else {
-                Toast.makeText(this, "Запуск AMD — будет доступен после обновления сервера",
-                        Toast.LENGTH_SHORT).show();
+                sendAmdLaunch();
             }
         });
         box.addView(launchTile, gap(launchTile));
@@ -435,7 +445,11 @@ public class MainActivity extends Activity {
         c.setBackground(round(bg, 24, 0));
         c.setLayoutParams(new LinearLayout.LayoutParams(0, dp(118), 1f));
         c.addView(tileLabel(name, 11, 0xDDFFFFFF, false));
-        c.addView(tileLabel(value, 26, 0xFFFFFFFF, true));
+        TextView val = tileLabel(value, 26, 0xFFFFFFFF, true);
+        if ("Температура".equals(name)) amdTempView = val;
+        else if ("Загрузка".equals(name)) amdLoadView = val;
+        else if ("Частота".equals(name)) amdClockView = val;
+        c.addView(val);
         c.addView(tileLabel(unit, 11, 0xCCFFFFFF, false));
         return c;
     }
@@ -792,8 +806,71 @@ public class MainActivity extends Activity {
                 setPill(result ? "на связи" : "не подключено",
                         result ? GREEN : MUTED);
                 if (pcStatusView != null) pcStatusView.setText(connectionLine());
-                if (result) fetchAudio();
+                if (result) {
+                    fetchAudio();
+                    if (tab == 2) fetchAmd();
+                }
             });
+        }).start();
+    }
+
+    // ---------- AMD ----------
+    private void fetchAmd() {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused || !connected) return;
+        new Thread(() -> {
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/amd");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(2500);
+                if (conn.getResponseCode() == 200) {
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[1024];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    final org.json.JSONObject o = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
+                    runOnUiThread(() -> applyAmdJson(o));
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private void applyAmdJson(org.json.JSONObject o) {
+        if (paused) return;
+        amdLoaded = true;
+        amdTemp = o.has("temperature") && !o.isNull("temperature") ? String.valueOf(o.optInt("temperature")) : "—";
+        amdLoad = o.has("load") && !o.isNull("load") ? String.valueOf(o.optInt("load")) : "—";
+        amdClock = o.has("clock") && !o.isNull("clock") ? String.valueOf(o.optInt("clock")) : "—";
+        if (amdTempView != null) amdTempView.setText(amdTemp);
+        if (amdLoadView != null) amdLoadView.setText(amdLoad);
+        if (amdClockView != null) amdClockView.setText(amdClock);
+    }
+
+    private void sendAmdLaunch() {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused) return;
+        new Thread(() -> {
+            int code = 0;
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/amd/launch");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(3000);
+                code = conn.getResponseCode();
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+            final int result = code;
+            runOnUiThread(() -> Toast.makeText(this,
+                    result == 200 ? "Radeon Software открывается на ПК" : "Не удалось открыть Radeon Software",
+                    Toast.LENGTH_SHORT).show());
         }).start();
     }
 

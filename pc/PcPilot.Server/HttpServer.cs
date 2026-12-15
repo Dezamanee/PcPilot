@@ -16,16 +16,31 @@ internal sealed class HttpServer : IDisposable
     private readonly TcpListener _listener;
     private readonly PhonePresence _presence;
     private readonly AudioController _audio;
+    private readonly AmdController _amd;
     private readonly CancellationTokenSource _cts = new();
 
     public int Port { get; }
 
-    public HttpServer(int port, PhonePresence presence, AudioController audio)
+    public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd)
     {
         Port = port;
         _presence = presence;
         _audio = audio;
+        _amd = amd;
         _listener = new TcpListener(IPAddress.Any, port);
+    }
+
+    private object AmdObject()
+    {
+        var s = _amd.GetState();
+        return new
+        {
+            available = s.Available,
+            running = s.Running,
+            temperature = s.Temperature,
+            load = s.Load,
+            clock = s.Clock
+        };
     }
 
     private object AudioObject()
@@ -150,6 +165,21 @@ internal sealed class HttpServer : IDisposable
                             _audio.SetMicMute(mmStr == "1" || mmStr.Equals("true", StringComparison.OrdinalIgnoreCase));
                         body = JsonSerializer.SerializeToUtf8Bytes(AudioObject(), JsonOpts);
                         break;
+                    case "/api/amd":
+                        body = JsonSerializer.SerializeToUtf8Bytes(AmdObject(), JsonOpts);
+                        break;
+                    case "/api/amd/launch":
+                    {
+                        bool launched = _amd.Launch();
+                        var s = _amd.GetState();
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = launched,
+                            running = s.Running,
+                            available = s.Available
+                        }, JsonOpts);
+                        break;
+                    }
                     default:
                         status = 404;
                         body = JsonSerializer.SerializeToUtf8Bytes(new { error = "not found" }, JsonOpts);

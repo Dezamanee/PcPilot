@@ -1,6 +1,6 @@
 {
-  "versionCode": 8,
-  "versionName": "1.7",
+  "versionCode": 9,
+  "versionName": "1.8",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Плавная регулировка: пока ползунок двигается, громкость на ПК меняется сразу, а не только при отпускании."
+  "notes": "AMD подключён: температура, загрузка и частота GPU обновляются в реальном времени, кнопка Radeon Software открывает лаунчер на ПК."
 }
