@@ -443,24 +443,26 @@ public class MainActivity extends Activity {
 
         android.view.animation.AlphaAnimation fade =
                 new android.view.animation.AlphaAnimation(0f, 1f);
-        fade.setDuration(180);
+        fade.setDuration(480);
         set.addAnimation(fade);
 
+        float fromScale = index == HOME_TAB ? 0.96f : 0.97f;
         android.view.animation.ScaleAnimation scale = new android.view.animation.ScaleAnimation(
-                0.94f, 1f, 0.94f, 1f,
+                fromScale, 1f, fromScale, 1f,
                 android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
                 android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f);
-        scale.setDuration(240);
+        scale.setDuration(600);
         set.addAnimation(scale);
 
         if (index != HOME_TAB) {
             android.view.animation.TranslateAnimation slide =
-                    new android.view.animation.TranslateAnimation(0, 0, dp(28), 0);
-            slide.setDuration(240);
+                    new android.view.animation.TranslateAnimation(0, 0, dp(40), 0);
+            slide.setDuration(600);
             set.addAnimation(slide);
         }
 
-        set.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+        set.setInterpolator(new android.view.animation.PathInterpolator(
+                0.22f, 0.61f, 0.36f, 1f));
         v.startAnimation(set);
     }
 
@@ -468,10 +470,10 @@ public class MainActivity extends Activity {
         v.setOnTouchListener((view, ev) -> {
             int action = ev.getActionMasked();
             if (action == android.view.MotionEvent.ACTION_DOWN) {
-                view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(70).start();
+                view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(140).start();
             } else if (action == android.view.MotionEvent.ACTION_UP
                     || action == android.view.MotionEvent.ACTION_CANCEL) {
-                view.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                view.animate().scaleX(1f).scaleY(1f).setDuration(260).start();
             }
             return false;
         });
