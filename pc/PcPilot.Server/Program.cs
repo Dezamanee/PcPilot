@@ -4,7 +4,7 @@ namespace PcPilot.Server;
 
 internal static class Program
 {
-    public const string Version = "1.19";
+    public const string Version = "1.20";
     public const int HttpPort = 8081;
     public const int DiscoveryPort = 8082;
 
@@ -26,7 +26,12 @@ internal static class Program
         var screen = new ScreenHub();
         var vcam = new VirtualCamBridge();
         var wallpaper = new WallpaperController();
-        var http = new HttpServer(HttpPort, presence, audio, amd, system, mouse, screen, vcam, wallpaper);
+        var obs = new ObsController();
+        var fps = new FpsController();
+        var weather = new WeatherController();
+        var dash = new DashController(system, amd, obs, audio, fps);
+        var http = new HttpServer(HttpPort, presence, audio, amd, system, mouse, screen, vcam, wallpaper,
+            obs, fps, weather, dash);
         http.Start();
         wallpaper.RestoreOnStart();
 

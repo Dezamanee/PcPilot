@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -22,6 +23,10 @@ internal sealed class HttpServer : IDisposable
     private readonly ScreenHub _screen;
     private readonly VirtualCamBridge _vcam;
     private readonly WallpaperController _wallpaper;
+    private readonly ObsController _obs;
+    private readonly FpsController _fps;
+    private readonly WeatherController _weather;
+    private readonly DashController _dash;
     private readonly PcScreenController _pcscreen = new();
     private readonly CancellationTokenSource _cts = new();
 
@@ -48,7 +53,8 @@ internal sealed class HttpServer : IDisposable
 
     public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd,
         SystemController system, MouseController mouse, ScreenHub screen, VirtualCamBridge vcam,
-        WallpaperController wallpaper)
+        WallpaperController wallpaper, ObsController obs, FpsController fps, WeatherController weather,
+        DashController dash)
     {
         Port = port;
         _presence = presence;
@@ -59,6 +65,10 @@ internal sealed class HttpServer : IDisposable
         _screen = screen;
         _vcam = vcam;
         _wallpaper = wallpaper;
+        _obs = obs;
+        _fps = fps;
+        _weather = weather;
+        _dash = dash;
         _listener = new TcpListener(IPAddress.Any, port);
     }
 
@@ -318,6 +328,30 @@ internal sealed class HttpServer : IDisposable
                     case "/api/power":
                     {
                         query.TryGetValue("action", out var powerAction);
+                        string pa = (powerAction ?? "").Trim().ToLowerInvariant();
+                        if (pa == "shutdown_timer")
+                        {
+                            int minutes = QueryInt(query, "minutes", 60);
+                            var (tOk, tErr) = _dash.ScheduleShutdown(minutes);
+                            body = JsonSerializer.SerializeToUtf8Bytes(new
+                            {
+                                ok = tOk,
+                                action = pa,
+                                error = tErr
+                            }, JsonOpts);
+                            break;
+                        }
+                        if (pa == "cancel_timer")
+                        {
+                            var (tOk, tErr) = _dash.Cancelled();
+                            body = JsonSerializer.SerializeToUtf8Bytes(new
+                            {
+                                ok = tOk,
+                                action = pa,
+                                error = tErr
+                            }, JsonOpts);
+                            break;
+                        }
                         var (powerOk, powerErr) = PowerController.Execute(powerAction);
                         body = JsonSerializer.SerializeToUtf8Bytes(new
                         {
@@ -325,6 +359,174 @@ internal sealed class HttpServer : IDisposable
                             action = powerAction ?? "",
                             error = powerErr
                         }, JsonOpts);
+                        break;
+                    }
+                    case "/api/dash":
+                    {
+                        double? lat = null, lon = null;
+                        if (query.TryGetValue("lat", out var latStr)
+                            && double.TryParse(latStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var latV))
+                            lat = latV;
+                        if (query.TryGetValue("lon", out var lonStr)
+                            && double.TryParse(lonStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var lonV))
+                            lon = lonV;
+                        body = JsonSerializer.SerializeToUtf8Bytes(await _dash.BuildDashAsync(lat, lon, _weather), JsonOpts);
+                        break;
+                    }
+                    case "/api/weather":
+                    {
+                        double? lat = null, lon = null;
+                        if (query.TryGetValue("lat", out var wLat)
+                            && double.TryParse(wLat, NumberStyles.Float, CultureInfo.InvariantCulture, out var wLatV))
+                            lat = wLatV;
+                        if (query.TryGetValue("lon", out var wLon)
+                            && double.TryParse(wLon, NumberStyles.Float, CultureInfo.InvariantCulture, out var wLonV))
+                            lon = wLonV;
+                        body = JsonSerializer.SerializeToUtf8Bytes(await _weather.GetAsync(lat, lon), JsonOpts);
+                        break;
+                    }
+                    case "/api/obs/status":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_obs.StatusObject(), JsonOpts);
+                        break;
+                    case "/api/obs/stream":
+                    case "/api/obs/record":
+                    case "/api/obs/replay":
+                    {
+                        query.TryGetValue("action", out var obsAction);
+                        string act = (obsAction ?? "").Trim().ToLowerInvariant();
+                        (bool ok, string? error) res = path.EndsWith("/stream") ? await _obs.StreamAsync(act)
+                            : path.EndsWith("/record") ? await _obs.RecordAsync(act)
+                            : await _obs.ReplayAsync(act);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = res.ok,
+                            error = res.error,
+                            status = _obs.StatusObject()
+                        }, JsonOpts);
+                        break;
+                    }
+                    case "/api/obs/scene":
+                    {
+                        query.TryGetValue("name", out var sceneName);
+                        var res = await _obs.SceneAsync(sceneName ?? "");
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = res.ok,
+                            error = res.error,
+                            status = _obs.StatusObject()
+                        }, JsonOpts);
+                        break;
+                    }
+                    case "/api/fps":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_fps.BuildObject(), JsonOpts);
+                        break;
+                    case "/api/hotkey":
+                    {
+                        query.TryGetValue("keys", out var keysStr);
+                        bool ok = _dash.Hotkey(keysStr ?? "");
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                        break;
+                    }
+                    case "/api/media":
+                    {
+                        query.TryGetValue("action", out var mediaAction);
+                        bool ok = _dash.Media(mediaAction ?? "");
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                        break;
+                    }
+                    case "/api/screenshot":
+                    {
+                        query.TryGetValue("mode", out var shotMode);
+                        string sm = (shotMode ?? "").Trim().ToLowerInvariant();
+                        if (sm == "clip")
+                        {
+                            bool ok = _dash.Hotkey("win+shift+s");
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                            break;
+                        }
+                        byte[]? shot;
+                        int sw, sh;
+                        if (sm == "region"
+                            && query.TryGetValue("x1", out var x1s)
+                            && query.TryGetValue("y1", out var y1s)
+                            && query.TryGetValue("x2", out var x2s)
+                            && query.TryGetValue("y2", out var y2s)
+                            && double.TryParse(x1s, NumberStyles.Float, CultureInfo.InvariantCulture, out double rx1)
+                            && double.TryParse(y1s, NumberStyles.Float, CultureInfo.InvariantCulture, out double ry1)
+                            && double.TryParse(x2s, NumberStyles.Float, CultureInfo.InvariantCulture, out double rx2)
+                            && double.TryParse(y2s, NumberStyles.Float, CultureInfo.InvariantCulture, out double ry2))
+                        {
+                            (shot, sw, sh) = _pcscreen.CaptureRegionPng(rx1, ry1, rx2, ry2);
+                        }
+                        else
+                        {
+                            (shot, sw, sh) = _pcscreen.CapturePng();
+                        }
+                        if (shot == null || shot.Length == 0)
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no screenshot" }, JsonOpts);
+                            status = 404;
+                            break;
+                        }
+                        await WriteResponseAsync(stream, 200, "image/png", shot,
+                            "X-PcScreen-Width: " + sw + "\r\nX-PcScreen-Height: " + sh, !closeRequested);
+                        responseSent = true;
+                        break;
+                    }
+                    case "/api/clipboard":
+                        if (method == "POST")
+                        {
+                            string clipText = Encoding.UTF8.GetString(requestBody);
+                            var (cOk, cErr) = _dash.ClipboardSetText(clipText);
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { ok = cOk, error = cErr }, JsonOpts);
+                        }
+                        else
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(_dash.ClipboardGet(), JsonOpts);
+                        }
+                        break;
+                    case "/api/apps/running":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_dash.RunningProcesses(), JsonOpts);
+                        break;
+                    case "/api/apps/prepare":
+                    {
+                        query.TryGetValue("close", out var closeStr);
+                        var names = (closeStr ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)
+                            .Select(x => x.Trim());
+                        var (pOk, freed, closed) = _dash.Prepare(names);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = pOk,
+                            freedMb = freed,
+                            closed
+                        }, JsonOpts);
+                        break;
+                    }
+                    case "/api/apps/memory":
+                    {
+                        var (mOk, freed) = _dash.TrimMemory();
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = mOk, freedMb = freed }, JsonOpts);
+                        break;
+                    }
+                    case "/api/apps/launch":
+                    {
+                        query.TryGetValue("name", out var appName);
+                        bool ok = _dash.LaunchByName(appName ?? "");
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                        break;
+                    }
+                    case "/api/apps/focus":
+                    {
+                        int apid = QueryInt(query, "pid");
+                        var r = _dash.FocusProcess(apid);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = r.ok, error = r.error }, JsonOpts);
+                        break;
+                    }
+                    case "/api/apps/stop":
+                    {
+                        query.TryGetValue("name", out var stopName);
+                        bool ok = _dash.StopByName(stopName ?? "");
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
                         break;
                     }
                     case "/api/mouse/move":

@@ -53,6 +53,8 @@ public class MainActivity extends Activity {
     private static final int REQUEST_SCREEN = 4242;
     private static final int REQUEST_WALLPAPER = 4243;
     private static final int REQUEST_AVATAR = 4244;
+    private static final String DEFAULT_SCENARIOS_JSON =
+            "[\"Тест\",\"Тест 2\",\"Игра\",\"Стрим\",\"Работа\",\"Офис\"]";
 
     private SharedPreferences prefs;
     private FrameLayout content;
@@ -191,6 +193,30 @@ public class MainActivity extends Activity {
     private LinearLayout wallpaperGrid;
     private TextView wallpaperStatusView;
     private volatile boolean wallpaperRequestRunning = false;
+    private DashView dashView;
+    private LinearLayout dashChipsRow;
+    private int activeScenario = 0;
+    private volatile boolean dashRequestRunning = false;
+    private boolean dashLoaded = false;
+    private volatile boolean obsConnected = false;
+    private volatile boolean obsStreaming = false;
+    private volatile boolean obsRecording = false;
+    private volatile boolean obsReplay = false;
+    private volatile String obsScene = "";
+    private final java.util.List<String> obsScenes = new java.util.ArrayList<>();
+    private volatile String weatherText = "";
+    private volatile String weatherDesc = "";
+    private volatile int cpuPct = 0;
+    private volatile int gpuPct = 0;
+    private volatile int gpuTemp = -1;
+    private volatile int memPct = 0;
+    private volatile int dashPingMs = -1;
+    private volatile int dashFpsValue = 0;
+    private volatile int volPctShown = 60;
+    private volatile int micPctShown = 70;
+    private volatile int turnOffMinutes = 60;
+    private volatile String gpuClock = "—";
+    private volatile String gpuTempText = "—";
     private volatile boolean amdRequestRunning = false;
     private volatile long amdLastSettingsAt = 0;
     private TextView amdUpdatedView;
@@ -220,6 +246,12 @@ public class MainActivity extends Activity {
         public void run() {
             if (tab == 5 && !paused && connected) fetchSystem();
             if (tab == 5) pingHandler.postDelayed(this, 1000);
+        }
+    };
+    private final Runnable dashLoop = new Runnable() {
+        public void run() {
+            if (tab == HOME_TAB && !paused && connected) fetchDash();
+            if (tab == HOME_TAB) pingHandler.postDelayed(this, 1000);
         }
     };
 
@@ -535,32 +567,804 @@ public class MainActivity extends Activity {
     }
 
     private View homeTab() {
-        LinearLayout box = column();
-        box.setPadding(dp(14), dp(8), dp(14), dp(16));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF0B0D10);
 
-        int size = homeTileSizePx();
-        for (int i = 0; i < TABS.length; i += 2) {
-            LinearLayout row = rowBox();
-            row.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            row.addView(homeTile(i, size));
-            if (i + 1 < TABS.length) {
-                View t2 = homeTile(i + 1, size);
-                LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(size, size);
-                lp2.leftMargin = dp(12);
-                t2.setLayoutParams(lp2);
-                row.addView(t2);
-            } else {
-                View fill = new View(this);
-                LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(size, size);
-                flp.leftMargin = dp(12);
-                fill.setLayoutParams(flp);
-                row.addView(fill);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        dashView = new DashView(this);
+        dashView.setId(android.view.View.generateViewId());
+        dashView.setListener(new DashView.Listener() {
+            public void onTileTap(String id) {
+                if (id != null && id.startsWith("__vol:")) {
+                    handleDashVolume(id);
+                } else {
+                    handleDashTileTap(id);
+                }
             }
-            if (i > 0) box.addView(row, gap(row));
-            else box.addView(row);
+            public void onTileLong(String id) {
+                openTileMenu(id);
+            }
+        });
+        scroll.addView(dashView);
+        root.addView(scroll);
+
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(dp(10), dp(4), dp(10), dp(10));
+        chips.setBackgroundColor(0xFF0B0D10);
+        root.addView(chips);
+        dashChipsRow = chips;
+
+        int savedActive = prefs.getInt("dash_active", 0);
+        if (savedActive < 0 || savedActive >= scenarioCount()) savedActive = 0;
+        activeScenario = savedActive;
+        renderScenarioChips();
+        applyScenarioToDash();
+        return root;
+    }
+
+    private void renderScenarioChips() {
+        if (dashChipsRow == null) return;
+        dashChipsRow.removeAllViews();
+        int count = scenarioCount();
+        for (int i = 0; i < count; i++) {
+            final int idx = i;
+            String name = scenarioName(i);
+            boolean active = i == activeScenario;
+            LinearLayout chip = new LinearLayout(this);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(dp(14), dp(10), dp(14), dp(10));
+            chip.setBackground(round(active ? 0xFF2A2F37 : 0xFF161A20, 20, active ? 0 : 0xFF262B33));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+            lp.rightMargin = dp(8);
+            chip.setLayoutParams(lp);
+            chip.setClickable(true);
+            if (active) {
+                View dot = new View(this);
+                dot.setBackground(round(0xFFFF7A45, 8, 0));
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
+                dlp.rightMargin = dp(8);
+                chip.addView(dot, dlp);
+            }
+            TextView tv = tileLabel(name, 14, active ? 0xFFFFFFFF : 0xFFC7CDD6, active);
+            chip.addView(tv);
+            chip.setOnClickListener(v -> switchScenario(idx));
+            chip.setOnLongClickListener(v -> {
+                openScenarioMenu(idx);
+                return true;
+            });
+            dashChipsRow.addView(chip);
         }
-        return wrapScroll(box);
+        LinearLayout plus = new LinearLayout(this);
+        plus.setGravity(Gravity.CENTER_VERTICAL);
+        plus.setPadding(dp(12), dp(10), dp(12), dp(10));
+        plus.setBackground(round(0xFF161A20, 20, 0xFF262B33));
+        plus.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView pt = tileLabel("+", 18, 0xFFC7CDD6, true);
+        plus.addView(pt);
+        plus.setOnClickListener(v -> addScenario());
+        dashChipsRow.addView(plus);
+    }
+
+    private void switchScenario(int idx) {
+        if (idx < 0 || idx >= scenarioCount()) return;
+        activeScenario = idx;
+        prefs.edit().putInt("dash_active", idx).apply();
+        renderScenarioChips();
+        applyScenarioToDash();
+        fetchDash();
+    }
+
+    private String scenarioName(int idx) {
+        String raw = prefs.getString("dash_scenarios", DEFAULT_SCENARIOS_JSON);
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            return arr.optString(idx, "Сценарий");
+        } catch (Exception e) {
+            try {
+                return new org.json.JSONArray(DEFAULT_SCENARIOS_JSON).optString(idx, "Сценарий");
+            } catch (Exception e2) {
+                return "Сценарий";
+            }
+        }
+    }
+
+    private int scenarioCount() {
+        String raw = prefs.getString("dash_scenarios", DEFAULT_SCENARIOS_JSON);
+        try {
+            return Math.max(1, new org.json.JSONArray(raw).length());
+        } catch (Exception e) {
+            return 6;
+        }
+    }
+
+    private void addScenario() {
+        final EditText input = new EditText(this);
+        input.setHint("Название сценария (например, «Стрим»)");
+        input.setHintTextColor(FAINT);
+        input.setTextColor(TEXT);
+        input.setTextSize(15);
+        input.setSingleLine(true);
+        input.setBackground(round(FIELD, 12, STROKE));
+        input.setPadding(dp(12), dp(12), dp(12), dp(12));
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(18), dp(10), dp(18), 0);
+        wrap.addView(input);
+        new AlertDialog.Builder(this)
+                .setTitle("Новый сценарий")
+                .setView(wrap)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Добавить", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    try {
+                        org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("dash_scenarios", DEFAULT_SCENARIOS_JSON));
+                        arr.put(name);
+                        prefs.edit().putString("dash_scenarios", arr.toString()).apply();
+                        switchScenario(arr.length() - 1);
+                    } catch (Exception ignored) {
+                    }
+                })
+                .show();
+    }
+
+    private void openScenarioMenu(final int idx) {
+        String[] items = {"Переименовать", "Сбросить плитки", "Удалить сценарий"};
+        new AlertDialog.Builder(this)
+                .setTitle("Сценарий «" + scenarioName(idx) + "»")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        final EditText input = new EditText(this);
+                        input.setText(scenarioName(idx));
+                        input.setTextColor(TEXT);
+                        input.setTextSize(15);
+                        input.setSingleLine(true);
+                        input.setBackground(round(FIELD, 12, STROKE));
+                        input.setPadding(dp(12), dp(12), dp(12), dp(12));
+                        FrameLayout wrap = new FrameLayout(this);
+                        wrap.setPadding(dp(18), dp(10), dp(18), 0);
+                        wrap.addView(input);
+                        new AlertDialog.Builder(this)
+                                .setTitle("Название сценария")
+                                .setView(wrap)
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Сохранить", (dd, ww) -> {
+                                    String name = input.getText().toString().trim();
+                                    if (name.isEmpty()) return;
+                                    try {
+                                        org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("dash_scenarios", DEFAULT_SCENARIOS_JSON));
+                                        arr.put(idx, name);
+                                        prefs.edit().putString("dash_scenarios", arr.toString()).apply();
+                                        renderScenarioChips();
+                                    } catch (Exception ignored) {
+                                    }
+                                })
+                                .show();
+                    } else if (which == 1) {
+                        prefs.edit().remove("dash_layout_" + idx).apply();
+                        applyScenarioToDash();
+                    } else if (which == 2) {
+                        try {
+                            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("dash_scenarios", DEFAULT_SCENARIOS_JSON));
+                            if (arr.length() <= 1) {
+                                Toast.makeText(this, "Нельзя удалить последний сценарий", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            org.json.JSONArray out = new org.json.JSONArray();
+                            for (int i = 0; i < arr.length(); i++) if (i != idx) out.put(arr.optString(i));
+                            prefs.edit().putString("dash_scenarios", out.toString()).apply();
+                            prefs.edit().remove("dash_layout_" + idx).apply();
+                            activeScenario = Math.max(0, Math.min(activeScenario, out.length() - 1));
+                            prefs.edit().putInt("dash_active", activeScenario).apply();
+                            renderScenarioChips();
+                            applyScenarioToDash();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private org.json.JSONArray defaultTilesForScenario(int idx) {
+        try {
+            org.json.JSONArray all = new org.json.JSONArray(DEFAULT_SCENARIOS_JSON);
+            String name = all.optString(idx, "");
+            if (name.equals("Тест")) {
+                return new org.json.JSONArray(
+                        "[\"broadcast\",\"record\",\"scene\",\"fps\",\"mic\",\"repeat\",\"vol\",\"chat\",\"hotkey\",\"sound\"]");
+            }
+            if (name.equals("Игра") || name.equals("Тест 2")) {
+                return new org.json.JSONArray(
+                        "[\"fps\",\"gpu\",\"cpu\",\"ping\",\"mic\",\"vol\",\"media\",\"prepare\",\"repeat\",\"lock\"]");
+            }
+            if (name.equals("Стрим")) {
+                return new org.json.JSONArray(
+                        "[\"broadcast\",\"record\",\"scene\",\"fps\",\"mic\",\"repeat\",\"vol\",\"sound\",\"hotkey\"]");
+            }
+            if (name.equals("Офис") || name.equals("Работа")) {
+                return new org.json.JSONArray(
+                        "[\"clock\",\"weather\",\"media\",\"screenshot\",\"lock\",\"turnoff\",\"files\",\"touchpad\",\"vol\",\"system\"]");
+            }
+            return new org.json.JSONArray(
+                    "[\"fps\",\"gpu\",\"cpu\",\"ping\",\"mic\",\"vol\",\"clock\",\"weather\",\"sound\",\"system\"]");
+        } catch (Exception e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    private org.json.JSONArray scenarioTileIds(int idx) {
+        String raw = prefs.getString("dash_layout_" + idx, null);
+        if (raw != null) {
+            try {
+                return new org.json.JSONArray(raw);
+            } catch (Exception ignored) {
+            }
+        }
+        return defaultTilesForScenario(idx);
+    }
+
+    private void saveScenarioTiles(int idx, org.json.JSONArray ids) {
+        prefs.edit().putString("dash_layout_" + idx, ids.toString()).apply();
+    }
+
+    private void openMediaDialog() {
+        final String[] actions = {"playpause", "next", "prev", "stop"};
+        String[] names = {"Пауза / продолжить", "Следующий трек", "Предыдущий трек", "Стоп"};
+        new AlertDialog.Builder(this)
+                .setTitle("Плеер на ПК")
+                .setItems(names, (d, w) -> sendDashCommand("/api/media?action=" + actions[w], "Отправлено"))
+                .show();
+    }
+
+    private void openPrepareDialog() {
+        if (host.isEmpty() || paused) {
+            Toast.makeText(this, "Нет связи с ПК", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            String body = httpGetText(host, port, "/api/apps/running");
+            runOnUiThread(() -> {
+                if (body == null) {
+                    Toast.makeText(this, "Нет связи с ПК", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                final java.util.List<String> names = new java.util.ArrayList<>();
+                java.util.List<String> labels = new java.util.ArrayList<>();
+                final java.util.Set<String> preselect = new java.util.HashSet<>();
+                String saved = prefs.getString("prepare_close", "chrome,msedge,Telegram,Discord,steamwebhelper");
+                for (String s : saved.split(",")) if (!s.trim().isEmpty()) preselect.add(s.trim());
+                try {
+                    org.json.JSONArray arr = new org.json.JSONObject(body).optJSONArray("items");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            org.json.JSONObject it = arr.optJSONObject(i);
+                            if (it == null) continue;
+                            String n = it.optString("name", "");
+                            if (n.isEmpty() || names.contains(n)) continue;
+                            names.add(n);
+                            labels.add(n + " — " + it.optString("title", "") + " (" + it.optInt("memMb", 0) + " МБ)");
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                final boolean[] checked = new boolean[names.size()];
+                for (int i = 0; i < names.size(); i++) checked[i] = preselect.contains(names.get(i));
+                new AlertDialog.Builder(this)
+                        .setTitle("Перед игрой")
+                        .setMultiChoiceItems(labels.toArray(new String[0]), checked,
+                                (dd, which, isChecked) -> checked[which] = isChecked)
+                        .setNegativeButton("Отмена", null)
+                        .setNeutralButton("Только память",
+                                (dd, ww) -> sendDashCommand("/api/apps/memory", "Память очищена"))
+                        .setPositiveButton("Подготовить", (dd, ww) -> {
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < names.size(); i++) {
+                                if (checked[i]) {
+                                    if (sb.length() > 0) sb.append(',');
+                                    sb.append(names.get(i));
+                                }
+                            }
+                            prefs.edit().putString("prepare_close", sb.toString()).apply();
+                            sendDashCommand("/api/apps/prepare?close=" + wpEncode(sb.toString()),
+                                    "Приложения закрыты, память очищена");
+                        })
+                        .show();
+            });
+        }).start();
+    }
+
+    private void openClipboardDialog() {
+        if (host.isEmpty() || paused) {
+            Toast.makeText(this, "Нет связи с ПК", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            String body = httpGetText(host, port, "/api/clipboard");
+            runOnUiThread(() -> {
+                String text = "";
+                if (body != null) {
+                    try {
+                        text = new org.json.JSONObject(body).optString("text", "");
+                    } catch (Exception ignored) {
+                    }
+                }
+                final EditText input = new EditText(this);
+                input.setText(text);
+                input.setHint("Текст буфера обмена");
+                input.setHintTextColor(FAINT);
+                input.setTextColor(TEXT);
+                input.setTextSize(15);
+                input.setSingleLine(false);
+                input.setMinLines(3);
+                input.setGravity(Gravity.TOP | Gravity.START);
+                input.setBackground(round(FIELD, 12, STROKE));
+                input.setPadding(dp(12), dp(10), dp(12), dp(10));
+                FrameLayout wrap = new FrameLayout(this);
+                wrap.setPadding(dp(18), dp(8), dp(18), 0);
+                wrap.addView(input);
+                new AlertDialog.Builder(this)
+                        .setTitle("Файлы и буфер")
+                        .setView(wrap)
+                        .setNegativeButton("Закрыть", null)
+                        .setNeutralButton("Скопировать", (dd, ww) -> copyToPhoneClipboard(input.getText().toString()))
+                        .setPositiveButton("В буфер ПК", (dd, ww) -> postClipboardText(input.getText().toString()))
+                        .show();
+            });
+        }).start();
+    }
+
+    private void copyToPhoneClipboard(String text) {
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("PcPilot", text));
+            Toast.makeText(this, "Скопировано в телефон", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Не удалось скопировать", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void postClipboardText(final String text) {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused) return;
+        new Thread(() -> {
+            String out = "Нет связи с ПК";
+            try {
+                URL url = Net.makeUrl(h, p, "/api/clipboard", token);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(5000);
+                byte[] data = text.getBytes("UTF-8");
+                conn.setFixedLengthStreamingMode(data.length);
+                java.io.OutputStream os = conn.getOutputStream();
+                os.write(data);
+                os.close();
+                int code = conn.getResponseCode();
+                java.io.InputStream in = code == 200 ? conn.getInputStream() : conn.getErrorStream();
+                String resp = "";
+                if (in != null) {
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                    in.close();
+                    resp = new String(bo.toByteArray(), "UTF-8");
+                }
+                conn.disconnect();
+                org.json.JSONObject j = new org.json.JSONObject(resp);
+                out = j.optBoolean("ok", false) ? "Текст сохранён в буфер ПК" : j.optString("error", "Ошибка");
+            } catch (Exception ignored) {
+            }
+            final String msg = out;
+            runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+        }).start();
+    }
+
+    private void applyScenarioToDash() {
+        if (dashView == null) return;
+        org.json.JSONArray ids = scenarioTileIds(activeScenario);
+        java.util.List<DashView.Tile> tiles = new java.util.ArrayList<>();
+        for (int i = 0; i < ids.length(); i++) {
+            String id = ids.optString(i);
+            DashView.Tile t = tileById(id);
+            if (t != null) tiles.add(t);
+        }
+        dashView.setScenario(tiles);
+    }
+
+    private DashView.Tile tileById(String id) {
+        if (id == null) return null;
+        if (id.startsWith("hk:")) {
+            String keys = id.substring(3);
+            DashView.Tile t = new DashView.Tile();
+            t.id = id; t.type = "action"; t.title = keys; t.sub = "Клавиши"; t.arg = id;
+            t.color = 0xFF232830;
+            return t;
+        }
+        if (id.startsWith("app:")) {
+            String name = id.substring(4);
+            DashView.Tile t = new DashView.Tile();
+            t.id = id; t.type = "action"; t.title = name; t.sub = "Запуск"; t.arg = id;
+            t.color = 0xFF232830;
+            return t;
+        }
+        if (id.startsWith("open:")) {
+            int tab = 0;
+            try { tab = Integer.parseInt(id.substring(5)); } catch (Exception ignored) { }
+            DashView.Tile t = new DashView.Tile();
+            t.id = id; t.type = "tab"; t.title = tab >= 0 && tab < TABS.length ? TABS[tab] : "Раздел";
+            t.sub = "Раздел"; t.arg = String.valueOf(tab);
+            t.color = 0xFF232830;
+            return t;
+        }
+        DashView.Tile t = new DashView.Tile();
+        t.id = id;
+        t.type = "native";
+        t.color = 0xFF171B22;
+        switch (id) {
+            case "broadcast": t.title = "Начать эфир"; t.sub = "OBS"; break;
+            case "record": t.title = "Запись"; t.sub = "OBS"; break;
+            case "scene": t.title = "Сцены OBS"; t.sub = ""; break;
+            case "fps": t.title = "FPS, игра"; t.sub = ""; break;
+            case "game": t.title = "Игра"; t.sub = ""; break;
+            case "gpu": t.title = "Видеокарта"; t.sub = ""; break;
+            case "cpu": t.title = "Процессор"; t.sub = ""; break;
+            case "ping": t.title = "Пинг"; t.sub = ""; break;
+            case "mic":
+                t.title = "Микрофон"; t.sub = ""; t.color = 0xFF7A3B27; break;
+            case "vol":
+                t.title = "Громкость"; t.sub = ""; t.color = 0xFF2A3024; break;
+            case "sound":
+                t.title = "Звук"; t.sub = ""; t.color = 0xFF2A3024; break;
+            case "repeat": t.title = "Повтор"; t.sub = "OBS"; break;
+            case "chat": t.title = "Чат"; t.sub = "Twitch"; break;
+            case "hotkey": t.title = "Отметка"; t.sub = "Ctrl Alt M"; break;
+            case "media": t.title = "Плеер"; t.sub = ""; break;
+            case "clock": t.title = "Часы"; t.sub = ""; break;
+            case "weather": t.title = "Погода"; t.sub = ""; break;
+            case "prepare": t.title = "Перед игрой"; t.sub = ""; break;
+            case "screenshot": t.title = "Снимок"; t.sub = "Win Shift S"; break;
+            case "lock": t.title = "Заблокировать"; t.sub = ""; break;
+            case "turnoff": t.title = "Выключить"; t.sub = "через час"; break;
+            case "files": t.title = "Файлы и буфер"; t.sub = ""; break;
+            case "touchpad": t.title = "Тачпад"; t.sub = ""; break;
+            case "system": t.title = "Система"; t.sub = ""; break;
+            default: return null;
+        }
+        return t;
+    }
+
+    private void handleDashVolume(String payload) {
+        String[] parts = payload.split(":");
+        if (parts.length < 3) return;
+        int v = 0;
+        try { v = Integer.parseInt(parts[2]); } catch (Exception ignored) { return; }
+        pcVol = v;
+        lastUserAudioChangeAt = System.currentTimeMillis();
+        prefs.edit().putInt("vol", v).apply();
+        if (volSendScheduled >= 0) pingHandler.removeCallbacks(volSendTask);
+        volSendScheduled = (int) (System.currentTimeMillis() & 0x3FFFFFFF);
+        pingHandler.postDelayed(volSendTask, 120);
+    }
+
+    private void handleDashTileTap(final String id) {
+        if (id == null) return;
+        if (id.startsWith("open:")) {
+            int idx = 0;
+            try { idx = Integer.parseInt(id.substring(5)); } catch (Exception ignored) { }
+            selectTab(idx);
+            return;
+        }
+        if (!connected) {
+            Toast.makeText(this, "Нет связи с ПК — проверьте подключение", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        switch (id) {
+            case "broadcast":
+                sendDashCommand("/api/obs/stream?action=" + (obsStreaming ? "stop" : "start"),
+                        obsStreaming ? "Эфир остановлен" : "Эфир запущен");
+                break;
+            case "record":
+                sendDashCommand("/api/obs/record?action=" + (obsRecording ? "stop" : "start"),
+                        obsRecording ? "Запись остановлена" : "Запись запущена");
+                break;
+            case "repeat":
+                if (!obsReplay) sendDashCommand("/api/obs/replay?action=start", "Буфер повтора включён");
+                else sendDashCommand("/api/obs/replay?action=save", "Сохранение повтора");
+                break;
+            case "scene":
+                if (obsScenes.isEmpty()) {
+                    Toast.makeText(this, obsConnected ? "Сцен нет" : "OBS не запущен", Toast.LENGTH_SHORT).show();
+                } else {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Сцена OBS")
+                            .setItems(obsScenes.toArray(new String[0]), (d, w) ->
+                                    sendDashCommand("/api/obs/scene?name=" + wpEncode(obsScenes.get(w)),
+                                            "Сцена: " + obsScenes.get(w)))
+                            .show();
+                }
+                break;
+            case "gpu": selectTab(2); break;
+            case "system": selectTab(5); break;
+            case "touchpad": selectTab(4); break;
+            case "files":
+                openClipboardDialog();
+                break;
+            case "prepare":
+                openPrepareDialog();
+                break;
+            case "hotkey":
+                sendDashCommand("/api/hotkey?keys=" + wpEncode("ctrl+alt+m"), "Отметка отправлена");
+                break;
+            case "chat":
+                Toast.makeText(this, "Чат Twitch появится позже", Toast.LENGTH_SHORT).show();
+                break;
+            case "screenshot":
+                sendDashCommand("/api/screenshot?mode=clip", "Снимок области: Ctrl+Shift+Win+S");
+                break;
+            case "lock":
+                confirmDash("Заблокировать ПК?", "Экран блокировки Windows.", "/api/power?action=lock", "Компьютер заблокирован");
+                break;
+            case "turnoff":
+                openTurnOffDialog();
+                break;
+            case "media":
+                openMediaDialog();
+                break;
+            case "vol":
+                sendDashCommand("/api/mute?value=" + (pcMuted ? "0" : "1"), pcMuted ? "Звук включён" : "Звук заглушён");
+                break;
+            case "sound":
+                sendDashCommand("/api/mute?value=" + (pcMuted ? "0" : "1"), pcMuted ? "Звук включён" : "Звук заглушён");
+                break;
+            case "mic":
+                sendDashCommand("/api/micmute?value=" + (pcMicMuted ? "0" : "1"), pcMicMuted ? "Микрофон включён" : "Микрофон выключен");
+                break;
+            case "clock":
+            case "weather":
+                break;
+            default:
+                if (id.startsWith("hk:")) {
+                    sendDashCommand("/api/hotkey?keys=" + wpEncode(id.substring(3).replace(' ', '+')), "Отправлено: " + id.substring(3));
+                } else if (id.startsWith("app:")) {
+                    sendDashCommand("/api/apps/launch?name=" + wpEncode(id.substring(4)), "Запуск: " + id.substring(4));
+                }
+                break;
+        }
+    }
+
+    private void openTileMenu(final String id) {
+        if (id == null) return;
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        final java.util.List<String> actions = new java.util.ArrayList<>();
+        if (!id.startsWith("hk:") && !id.startsWith("app:") && !id.startsWith("open:")) {
+            labels.add("⠿ Вверх панели");
+            actions.add("up");
+            labels.add("Убрать плитку");
+            actions.add("remove");
+        }
+        if (id.equals("turnoff")) {
+            labels.add("Выключить через 30 минут");
+            actions.add("t30");
+            labels.add("Выключить через 1 час");
+            actions.add("t60");
+            labels.add("Выключить через 2 часа");
+            actions.add("t120");
+            labels.add("Отменить таймер");
+            actions.add("t0");
+        }
+        labels.add("Добавить плитку…");
+        actions.add("add");
+        new AlertDialog.Builder(this)
+                .setTitle("Плитка")
+                .setItems(labels.toArray(new String[0]), (d, w) -> {
+                    String act = actions.get(w);
+                    if (act.equals("up")) {
+                        moveTileUp(id);
+                    } else if (act.equals("remove")) {
+                        org.json.JSONArray ids = scenarioTileIds(activeScenario);
+                        org.json.JSONArray out = new org.json.JSONArray();
+                        for (int i = 0; i < ids.length(); i++) {
+                            if (!ids.optString(i).equals(id)) out.put(ids.optString(i));
+                        }
+                        saveScenarioTiles(activeScenario, out);
+                        applyScenarioToDash();
+                    } else if (act.startsWith("t")) {
+                        int min = 0;
+                        try { min = Integer.parseInt(act.substring(1)); } catch (Exception ignored) { }
+                        if (min == 0) sendDashCommand("/api/power?action=cancel_timer", "Таймер отменён");
+                        else {
+                            turnOffMinutes = min;
+                            sendDashCommand("/api/power?action=shutdown_timer&minutes=" + min, "Выключение через " + min + " мин");
+                        }
+                    } else if (act.equals("add")) {
+                        openAddTileDialog();
+                    }
+                })
+                .show();
+    }
+
+    private void moveTileUp(String id) {
+        org.json.JSONArray ids = scenarioTileIds(activeScenario);
+        java.util.List<String> list = new java.util.ArrayList<>();
+        for (int i = 0; i < ids.length(); i++) list.add(ids.optString(i));
+        int pos = list.indexOf(id);
+        if (pos <= 0) return;
+        list.remove(pos);
+        list.add(0, id);
+        saveScenarioTiles(activeScenario, new org.json.JSONArray(list));
+        applyScenarioToDash();
+    }
+
+    private void openAddTileDialog() {
+        final String[] allIds = {"broadcast", "record", "scene", "repeat", "fps", "game", "gpu", "cpu", "ping",
+                "mic", "vol", "sound", "media", "clock", "weather", "screenshot", "lock", "turnoff", "files",
+                "touchpad", "system", "chat", "hotkey"};
+        String[] names = {"Начать эфир (OBS)", "Запись (OBS)", "Сцены OBS", "Повтор (OBS)", "FPS", "Игра FPS",
+                "Видеокарта", "Процессор", "Пинг", "Микрофон", "Громкость", "Звук", "Плеер", "Часы", "Погода",
+                "Снимок области", "Заблокировать", "Выключить через час", "Файлы и буфер", "Тачпад", "Система",
+                "Чат", "Клавиши Ctrl Alt M"};
+        new AlertDialog.Builder(this)
+                .setTitle("Добавить плитку")
+                .setItems(names, (d, w) -> {
+                    org.json.JSONArray ids = scenarioTileIds(activeScenario);
+                    ids.put(allIds[w]);
+                    saveScenarioTiles(activeScenario, ids);
+                    applyScenarioToDash();
+                })
+                .show();
+    }
+
+    private void confirmDash(String title, String msg, final String path, final String okMsg) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Да", (d, w) -> sendDashCommand(path, okMsg))
+                .show();
+    }
+
+    private void openTurnOffDialog() {
+        final int[] mins = {30, 60, 120, 180};
+        String[] names = {"30 минут", "1 час", "2 часа", "3 часа", "Отменить таймер"};
+        new AlertDialog.Builder(this)
+                .setTitle("Выключить ПК через")
+                .setItems(names, (d, w) -> {
+                    if (w >= mins.length) {
+                        sendDashCommand("/api/power?action=cancel_timer", "Таймер выключения отменён");
+                    } else {
+                        turnOffMinutes = mins[w];
+                        dashView.setTurnOffMinutes(turnOffMinutes);
+                        sendDashCommand("/api/power?action=shutdown_timer&minutes=" + turnOffMinutes,
+                                "ПК выключится через " + turnOffMinutes + " мин");
+                    }
+                })
+                .show();
+    }
+
+    private void sendDashCommand(final String path, final String okMsg) {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused) return;
+        new Thread(() -> {
+            String out = "Нет связи с ПК";
+            try {
+                String resp = httpGetText(h, p, path);
+                if (resp != null) {
+                    org.json.JSONObject o = new org.json.JSONObject(resp);
+                    if (o.optBoolean("ok", false)) out = okMsg;
+                    else {
+                        String err = o.optString("error", "");
+                        out = err.isEmpty() ? okMsg : err;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final String msg = out;
+            runOnUiThread(() -> {
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                fetchDash();
+            });
+        }).start();
+    }
+
+    private void fetchDash() {
+        if (host.isEmpty() || paused || !connected || dashRequestRunning) return;
+        dashRequestRunning = true;
+        final String h = host;
+        final int p = port;
+        new Thread(() -> {
+            String body = null;
+            try {
+                body = httpGetText(h, p, "/api/dash");
+            } catch (Exception ignored) {
+            }
+            final String b = body;
+            runOnUiThread(() -> {
+                dashRequestRunning = false;
+                if (b == null || paused) return;
+                try {
+                    applyDashJson(new org.json.JSONObject(b));
+                } catch (Exception ignored) {
+                }
+            });
+        }).start();
+    }
+
+    private void applyDashJson(org.json.JSONObject o) {
+        if (paused || dashView == null) return;
+        dashLoaded = true;
+        org.json.JSONObject gpu = o.optJSONObject("gpu");
+        org.json.JSONObject cpu = o.optJSONObject("cpu");
+        org.json.JSONObject mem = o.optJSONObject("memory");
+        org.json.JSONObject fps = o.optJSONObject("fps");
+        org.json.JSONObject audio = o.optJSONObject("audio");
+        org.json.JSONObject obs = o.optJSONObject("obs");
+        org.json.JSONObject weather = o.optJSONObject("weather");
+        org.json.JSONObject shutdown = o.optJSONObject("shutdown");
+
+        if (gpu != null) {
+            gpuPct = gpu.optInt("load", 0);
+            gpuTemp = gpu.has("temperature") && !gpu.isNull("temperature") ? gpu.optInt("temperature", -1) : -1;
+            Integer clock = gpu.has("clock") && !gpu.isNull("clock") ? gpu.optInt("clock", 0) : null;
+            gpuClock = clock == null ? "—" : String.valueOf(clock);
+            gpuTempText = gpuTemp >= 0 ? String.valueOf(gpuTemp) : "—";
+        }
+        if (cpu != null) cpuPct = cpu.optInt("percent", 0);
+        memPct = mem != null ? mem.optInt("percent", 0) : 0;
+        if (fps != null && fps.optBoolean("available", false) && fps.has("fps") && !fps.isNull("fps")) {
+            int f = fps.optInt("fps", 0);
+            dashFpsValue = f;
+            dashView.addFpsPoint(f);
+        }
+        if (audio != null) {
+            if (audio.has("volume") && !audio.isNull("volume")) {
+                pcVol = audio.optInt("volume", pcVol);
+                if (!volDragging) volPctShown = pcVol;
+            }
+            pcMuted = audio.optBoolean("muted", false);
+            if (audio.has("mic") && !audio.isNull("mic")) {
+                pcMic = audio.optInt("mic", pcMic);
+                micPctShown = pcMic;
+            }
+            pcMicMuted = audio.optBoolean("micMuted", false);
+            audioLoaded = true;
+            if (dashView != null) dashView.setMicMuted(pcMicMuted);
+        }
+        if (obs != null) {
+            obsConnected = obs.optBoolean("connected", false);
+            obsStreaming = obs.optBoolean("streaming", false);
+            obsRecording = obs.optBoolean("recording", false);
+            obsReplay = obs.optBoolean("replay", false);
+            obsScene = obs.optString("scene", "");
+            obsScenes.clear();
+            org.json.JSONArray sc = obs.optJSONArray("scenes");
+            if (sc != null) for (int i = 0; i < sc.length(); i++) obsScenes.add(sc.optString(i));
+        }
+        if (weather != null && weather.optBoolean("available", false)) {
+            double t = weather.optDouble("temp", Double.NaN);
+            weatherText = Double.isNaN(t) ? "—" : (Math.round(t) + "°");
+            weatherDesc = weather.optString("desc", "");
+        }
+        boolean sched = false;
+        int remain = 0;
+        if (shutdown != null) {
+            sched = shutdown.optBoolean("scheduled", false);
+            remain = shutdown.optInt("remainingSec", 0);
+        }
+        dashView.setStats(connected, obsConnected, obsStreaming, obsRecording, obsReplay, obsScene,
+                cpuPct, gpuPct, gpuTemp, memPct, dashPingMs, volPctShown, pcMuted, micPctShown,
+                weatherText, weatherDesc, sched, remain, 0, 0);
     }
 
     private int homeTileSizePx() {
@@ -621,6 +1425,11 @@ public class MainActivity extends Activity {
         wallpaperGrid = null;
         wallpaperStatusView = null;
         wallpaperRequestRunning = false;
+        pingHandler.removeCallbacks(dashLoop);
+        dashView = null;
+        dashChipsRow = null;
+        dashRequestRunning = false;
+        dashLoaded = false;
         volSeek = null;
         volPct = null;
         micSeek = null;
@@ -696,6 +1505,9 @@ public class MainActivity extends Activity {
         }
         if (index == 7) {
             if (connected) fetchWallpaper();
+        }
+        if (index == HOME_TAB) {
+            pingHandler.post(dashLoop);
         }
     }
 

@@ -30,6 +30,88 @@ internal sealed class PcScreenController
             GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
     }
 
+    public (byte[]? png, int width, int height) CapturePng()
+    {
+        lock (_lock)
+        {
+            try
+            {
+                var (vx, vy, vw, vh) = Metrics();
+                if (vw <= 0 || vh <= 0) return (null, 0, 0);
+                using var src = new Bitmap(vw, vh, PixelFormat.Format32bppRgb);
+                using (var g = Graphics.FromImage(src))
+                {
+                    IntPtr hdcSrc = GetDC(IntPtr.Zero);
+                    IntPtr hdcDest = g.GetHdc();
+                    try
+                    {
+                        BitBlt(hdcDest, 0, 0, vw, vh, hdcSrc, vx, vy, SRCCOPY);
+                    }
+                    finally
+                    {
+                        g.ReleaseHdc(hdcDest);
+                        ReleaseDC(IntPtr.Zero, hdcSrc);
+                    }
+                }
+                using var ms = new MemoryStream();
+                src.Save(ms, ImageFormat.Png);
+                return (ms.ToArray(), vw, vh);
+            }
+            catch
+            {
+                return (null, 0, 0);
+            }
+        }
+    }
+
+    public (byte[]? png, int width, int height) CaptureRegionPng(double nx1, double ny1, double nx2, double ny2)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                var (vx, vy, vw, vh) = Metrics();
+                if (vw <= 0 || vh <= 0) return (null, 0, 0);
+                double x1 = Math.Clamp(Math.Min(nx1, nx2), 0, 1);
+                double x2 = Math.Clamp(Math.Max(nx1, nx2), 0, 1);
+                double y1 = Math.Clamp(Math.Min(ny1, ny2), 0, 1);
+                double y2 = Math.Clamp(Math.Max(ny1, ny2), 0, 1);
+                int left = vx + (int)Math.Round(x1 * (vw - 1));
+                int top = vy + (int)Math.Round(y1 * (vh - 1));
+                int right = vx + (int)Math.Round(x2 * (vw - 1));
+                int bottom = vy + (int)Math.Round(y2 * (vh - 1));
+                int w = Math.Max(1, right - left);
+                int h = Math.Max(1, bottom - top);
+                using var src = new Bitmap(vw, vh, PixelFormat.Format32bppRgb);
+                using (var g = Graphics.FromImage(src))
+                {
+                    IntPtr hdcSrc = GetDC(IntPtr.Zero);
+                    IntPtr hdcDest = g.GetHdc();
+                    try
+                    {
+                        BitBlt(hdcDest, 0, 0, vw, vh, hdcSrc, vx, vy, SRCCOPY);
+                    }
+                    finally
+                    {
+                        g.ReleaseHdc(hdcDest);
+                        ReleaseDC(IntPtr.Zero, hdcSrc);
+                    }
+                }
+                var rect = new Rectangle(left - vx, top - vy, w, h);
+                rect.Intersect(new Rectangle(0, 0, vw, vh));
+                if (rect.Width <= 0 || rect.Height <= 0) return (null, 0, 0);
+                using var crop = src.Clone(rect, src.PixelFormat);
+                using var ms = new MemoryStream();
+                crop.Save(ms, ImageFormat.Png);
+                return (ms.ToArray(), crop.Width, crop.Height);
+            }
+            catch
+            {
+                return (null, 0, 0);
+            }
+        }
+    }
+
     public (byte[]? jpeg, int width, int height) Capture(int maxWidth, int quality)
     {
         lock (_lock)
