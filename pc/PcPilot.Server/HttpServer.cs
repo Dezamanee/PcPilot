@@ -245,6 +245,20 @@ internal sealed class HttpServer : IDisposable
                     case "/api/system":
                         body = JsonSerializer.SerializeToUtf8Bytes(_system.GetSnapshot(), JsonOpts);
                         break;
+                    case "/api/process/icon":
+                    {
+                        query.TryGetValue("key", out var iconKey);
+                        byte[]? iconPng = _system.GetIcon(iconKey ?? "");
+                        if (iconPng == null || iconPng.Length == 0)
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no icon" }, JsonOpts);
+                            status = 404;
+                            break;
+                        }
+                        await WriteResponseAsync(stream, 200, "image/png", iconPng, null, !closeRequested);
+                        responseSent = true;
+                        break;
+                    }
                     case "/api/process/kill":
                     {
                         int killPid = QueryInt(query, "pid");

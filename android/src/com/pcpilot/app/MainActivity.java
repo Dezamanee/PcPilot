@@ -165,6 +165,9 @@ public class MainActivity extends Activity {
     private LinearLayout processListBox;
     private String processListSig = "";
     private final java.util.List<TextView> procRowSubs = new java.util.ArrayList<>();
+    private final java.util.HashMap<String, android.graphics.Bitmap> procIconCache = new java.util.HashMap<>();
+    private final java.util.HashMap<String, java.util.ArrayList<android.widget.ImageView>> procIconWaiters = new java.util.HashMap<>();
+    private android.os.Handler procIconHandler;
     private volatile boolean amdRequestRunning = false;
     private volatile long amdLastSettingsAt = 0;
     private TextView amdUpdatedView;
@@ -1118,6 +1121,17 @@ public class MainActivity extends Activity {
             rlp.topMargin = dp(10);
             row.setLayoutParams(rlp);
 
+            final String iconKey = p.optString("icon", "");
+            android.widget.ImageView iconView = new android.widget.ImageView(this);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(32), dp(32));
+            ilp.rightMargin = dp(10);
+            iconView.setLayoutParams(ilp);
+            iconView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            iconView.setImageResource(android.R.drawable.sym_def_app_icon);
+            iconView.setAlpha(0.35f);
+            row.addView(iconView);
+            if (!iconKey.isEmpty()) loadProcessIcon(iconKey, iconView);
+
             LinearLayout left = new LinearLayout(this);
             left.setOrientation(LinearLayout.VERTICAL);
             left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1143,6 +1157,68 @@ public class MainActivity extends Activity {
             row.addView(kill);
             processListBox.addView(row);
         }
+    }
+
+    private void loadProcessIcon(final String key, final android.widget.ImageView view) {
+        if (key == null || key.isEmpty() || view == null) return;
+        synchronized (procIconCache) {
+            android.graphics.Bitmap cached = procIconCache.get(key);
+            if (cached != null) {
+                view.setImageBitmap(cached);
+                view.setAlpha(1f);
+                return;
+            }
+            java.util.ArrayList<android.widget.ImageView> list = procIconWaiters.get(key);
+            if (list != null) {
+                list.add(view);
+                return;
+            }
+            list = new java.util.ArrayList<>();
+            list.add(view);
+            procIconWaiters.put(key, list);
+        }
+        if (procIconHandler == null) {
+            android.os.HandlerThread t = new android.os.HandlerThread("PcPilotIcons");
+            t.start();
+            procIconHandler = new android.os.Handler(t.getLooper());
+        }
+        procIconHandler.post(() -> {
+            android.graphics.Bitmap bmp = null;
+            try {
+                URL url = new URL("http://" + host + ":" + port + "/api/process/icon?key=" + key);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(3000);
+                if (conn.getResponseCode() == 200) {
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[4096];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    byte[] data = bo.toByteArray();
+                    bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+            final android.graphics.Bitmap result = bmp;
+            final java.util.ArrayList<android.widget.ImageView> waiters;
+            synchronized (procIconCache) {
+                if (result != null) procIconCache.put(key, result);
+                waiters = procIconWaiters.remove(key);
+            }
+            if (result != null && waiters != null && !waiters.isEmpty()) {
+                runOnUiThread(() -> {
+                    for (android.widget.ImageView v : waiters) {
+                        if (v != null && v.isAttachedToWindow()) {
+                            v.setImageBitmap(result);
+                            v.setAlpha(1f);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     private void confirmKillProcess(final int pid, final String name) {

@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace PcPilot.Server;
 
@@ -27,6 +29,7 @@ internal sealed class SystemProcessInfo
     public long MemMb { get; set; }
     public int CpuPercent { get; set; }
     public bool Protected { get; set; }
+    public string Icon { get; set; } = "";
 }
 
 internal sealed class SystemSnapshot
@@ -58,11 +61,33 @@ internal sealed class SystemController
         public ulong ullAvailExtendedVirtual;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEINFO
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string szTypeName;
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetSystemTimes(out FILETIME idleTime, out FILETIME kernelTime, out FILETIME userTime);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX buffer);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi,
+        uint cbFileInfo, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private const uint ShgfiIcon = 0x100;
+    private const uint ShgfiLargeIcon = 0x0;
 
     private static readonly HashSet<string> ProtectedNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -86,6 +111,10 @@ internal sealed class SystemController
 
     private Dictionary<int, long> _prevProcCpuTicks = new();
     private long _prevProcTicks;
+
+    private readonly object _iconLock = new();
+    private readonly Dictionary<string, byte[]> _iconCache = new();
+    private readonly Dictionary<int, (string Name, string Exe)> _exeCache = new();
 
     public SystemController(AmdController amd)
     {
@@ -273,13 +302,21 @@ internal sealed class SystemController
                     }
                     if (gotTicks) newPrev[it.Pid] = ticks;
                     bool isProtected = it.Pid <= 4 || it.Pid == selfPid || ProtectedNames.Contains(it.Name);
+                    string exe = GetExePath(it.Proc, it.Pid, it.Name);
+                    string iconKey = "";
+                    if (exe.Length > 0)
+                    {
+                        iconKey = HashKey(exe);
+                        EnsureIcon(iconKey, exe);
+                    }
                     result.Add(new SystemProcessInfo
                     {
                         Pid = it.Pid,
                         Name = it.Name,
                         MemMb = it.MemMb,
                         CpuPercent = cpuPct,
-                        Protected = isProtected
+                        Protected = isProtected,
+                        Icon = iconKey
                     });
                 }
             }
@@ -292,9 +329,99 @@ internal sealed class SystemController
             }
         }
 
+        var alivePids = new HashSet<int>();
+        foreach (var r in result) alivePids.Add(r.Pid);
+        var stale = new List<int>();
+        foreach (var pid in _exeCache.Keys)
+        {
+            if (!alivePids.Contains(pid)) stale.Add(pid);
+        }
+        foreach (var pid in stale) _exeCache.Remove(pid);
+
         _prevProcCpuTicks = newPrev;
         _prevProcTicks = now;
         return result;
+    }
+
+    private string GetExePath(Process p, int pid, string name)
+    {
+        if (_exeCache.TryGetValue(pid, out var cached) && cached.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            return cached.Exe;
+        string exe = "";
+        try
+        {
+            exe = p.MainModule?.FileName ?? "";
+        }
+        catch
+        {
+        }
+        if (exe.Length == 0)
+        {
+            try
+            {
+                string fallback = Path.Combine(Environment.SystemDirectory, name + ".exe");
+                if (File.Exists(fallback)) exe = fallback;
+            }
+            catch
+            {
+            }
+        }
+        _exeCache[pid] = (name, exe);
+        return exe;
+    }
+
+    private static string HashKey(string text)
+    {
+        byte[] hash = SHA1.HashData(Encoding.UTF8.GetBytes(text.ToLowerInvariant()));
+        return Convert.ToHexString(hash).Substring(0, 16).ToLowerInvariant();
+    }
+
+    private void EnsureIcon(string key, string exe)
+    {
+        lock (_iconLock)
+        {
+            if (_iconCache.ContainsKey(key)) return;
+            byte[] png = ExtractIconPng(exe) ?? Array.Empty<byte>();
+            _iconCache[key] = png;
+        }
+    }
+
+    public byte[]? GetIcon(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return null;
+        lock (_iconLock)
+        {
+            if (_iconCache.TryGetValue(key, out byte[]? png) && png.Length > 0) return png;
+        }
+        return null;
+    }
+
+    private static byte[]? ExtractIconPng(string exePath)
+    {
+        try
+        {
+            if (!File.Exists(exePath)) return null;
+            var info = new SHFILEINFO();
+            IntPtr r = SHGetFileInfo(exePath, 0, ref info, (uint)Marshal.SizeOf(typeof(SHFILEINFO)),
+                ShgfiIcon | ShgfiLargeIcon);
+            if (r == IntPtr.Zero || info.hIcon == IntPtr.Zero) return null;
+            try
+            {
+                using var icon = System.Drawing.Icon.FromHandle(info.hIcon);
+                using var bmp = icon.ToBitmap();
+                using var ms = new MemoryStream();
+                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                return ms.ToArray();
+            }
+            finally
+            {
+                DestroyIcon(info.hIcon);
+            }
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public SystemSnapshot GetSnapshot()
