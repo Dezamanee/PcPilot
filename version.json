@@ -1,6 +1,6 @@
 {
-  "versionCode": 39,
-  "versionName": "1.38",
+  "versionCode": 40,
+  "versionName": "1.39",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Исправлены иконки «Тачпад» и «Система» на стартовом экране — больше не белые квадраты."
+  "notes": "Вкладка «Обои» открывает свой раздел: список обоев с превью, установка на рабочий стол, живые обои, загрузка с телефона и удаление."
 }

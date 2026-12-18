@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
             R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_settings, R.drawable.ic_power, R.drawable.ic_wallpaper};
     private static final int HOME_TAB = -1;
     private static final int REQUEST_SCREEN = 4242;
+    private static final int REQUEST_WALLPAPER = 4243;
 
     private SharedPreferences prefs;
     private FrameLayout content;
@@ -175,6 +176,9 @@ public class MainActivity extends Activity {
     private final java.util.HashMap<String, android.graphics.Bitmap> procIconCache = new java.util.HashMap<>();
     private final java.util.HashMap<String, java.util.ArrayList<android.widget.ImageView>> procIconWaiters = new java.util.HashMap<>();
     private android.os.Handler procIconHandler;
+    private LinearLayout wallpaperGrid;
+    private TextView wallpaperStatusView;
+    private volatile boolean wallpaperRequestRunning = false;
     private volatile boolean amdRequestRunning = false;
     private volatile long amdLastSettingsAt = 0;
     private TextView amdUpdatedView;
@@ -374,6 +378,9 @@ public class MainActivity extends Activity {
         procRowSubs.clear();
         sysRequestRunning = false;
         pingHandler.removeCallbacks(sysLoop);
+        wallpaperGrid = null;
+        wallpaperStatusView = null;
+        wallpaperRequestRunning = false;
         volSeek = null;
         volPct = null;
         micSeek = null;
@@ -426,7 +433,8 @@ public class MainActivity extends Activity {
                 : index == 4 ? touchpadTab()
                 : index == 5 ? systemTab()
                 : index == 6 ? settingsTab()
-                : powerTab());
+                : index == 7 ? powerTab()
+                : wallpaperTab());
         if (animate) animateTabIn(index);
         if (index == 2) {
             amdLastSettingsAt = 0;
@@ -442,6 +450,9 @@ public class MainActivity extends Activity {
             if (connected) fetchSystem();
             pingHandler.removeCallbacks(sysLoop);
             pingHandler.postDelayed(sysLoop, 1000);
+        }
+        if (index == 8) {
+            if (connected) fetchWallpaper();
         }
     }
 
@@ -805,6 +816,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_WALLPAPER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                uploadWallpaperFromUri(data.getData());
+            }
+            return;
+        }
         if (requestCode != REQUEST_SCREEN) return;
         if (resultCode == RESULT_OK && data != null) {
             Intent svc = new Intent(this, ScreenCastService.class);
@@ -1803,6 +1820,427 @@ public class MainActivity extends Activity {
             case "logoff": return "Выход из учётной записи Windows";
             default: return "Команда отправлена";
         }
+    }
+
+    // ---------- вкладка Обои ----------
+    private View wallpaperTab() {
+        LinearLayout box = column();
+
+        LinearLayout head = tile(0xFF0E7490, 104);
+        head.addView(tileLabel("Обои ПК", 19, 0xFFFFFFFF, true));
+        head.addView(tileLabel(connected ? "Картинка или живое видео на рабочем столе" : "Нет связи с ПК", 12, 0xCCFFFFFF, false));
+        box.addView(head);
+
+        LinearLayout btns = rowBox();
+        Button reload = new Button(this);
+        reload.setAllCaps(false);
+        reload.setText("Обновить");
+        reload.setTextSize(13);
+        reload.setTextColor(TEXT);
+        reload.setBackground(round(FIELD, 14, STROKE));
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        blp1.rightMargin = dp(10);
+        reload.setLayoutParams(blp1);
+        reload.setOnClickListener(v -> {
+            if (!connected) {
+                Toast.makeText(this, "Нет связи с ПК — проверьте подключение", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            fetchWallpaper();
+        });
+        btns.addView(reload);
+
+        Button upload = new Button(this);
+        upload.setAllCaps(false);
+        upload.setText("Загрузить с телефона");
+        upload.setTextSize(13);
+        upload.setTextColor(0xFFFFFFFF);
+        upload.setBackground(round(0xFF0E7490, 14, 0));
+        upload.setLayoutParams(new LinearLayout.LayoutParams(0, dp(46), 1f));
+        upload.setOnClickListener(v -> {
+            if (!connected) {
+                Toast.makeText(this, "Нет связи с ПК — проверьте подключение", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.setType("*/*");
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(Intent.createChooser(pick, "Выберите обои"), REQUEST_WALLPAPER);
+            } catch (Exception e) {
+                Toast.makeText(this, "Не удалось открыть выбор файла", Toast.LENGTH_SHORT).show();
+            }
+        });
+        btns.addView(upload);
+        box.addView(btns, gap(btns));
+
+        Button stop = new Button(this);
+        stop.setAllCaps(false);
+        stop.setText("Остановить живые обои");
+        stop.setTextSize(13);
+        stop.setTextColor(RED);
+        stop.setBackground(round(FIELD, 14, STROKE));
+        stop.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+        stop.setOnClickListener(v -> confirmWallpaperAction("Остановить живые обои?",
+                "Живые обои будут выключены на ПК.",
+                () -> sendWallpaperCommand("/api/wallpaper/stop", "Живые обои остановлены")));
+        LinearLayout stopWrap = column();
+        stopWrap.addView(stop);
+        box.addView(stopWrap, gap(stopWrap));
+
+        TextView status = noteText("Загрузка списка обоев…");
+        wallpaperStatusView = status;
+        box.addView(status, gap(status));
+
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        wallpaperGrid = grid;
+        box.addView(grid, gap(grid));
+
+        return wrapScroll(box);
+    }
+
+    private void fetchWallpaper() {
+        if (host.isEmpty() || paused || !connected || wallpaperRequestRunning) return;
+        wallpaperRequestRunning = true;
+        final String h = host;
+        final int p = port;
+        new Thread(() -> {
+            String listBody = null;
+            String statusBody = null;
+            try {
+                listBody = httpGetText(h, p, "/api/wallpaper/list");
+                statusBody = httpGetText(h, p, "/api/wallpaper/status");
+            } catch (Exception ignored) {
+            }
+            final String lb = listBody;
+            final String sb = statusBody;
+            runOnUiThread(() -> {
+                wallpaperRequestRunning = false;
+                if (paused) return;
+                try {
+                    if (sb != null) applyWallpaperStatus(new org.json.JSONObject(sb));
+                    if (lb != null) applyWallpaperList(new org.json.JSONObject(lb));
+                } catch (Exception ignored) {
+                }
+            });
+        }).start();
+    }
+
+    private String httpGetText(String h, int p, String path) {
+        String out = null;
+        try {
+            URL url = Net.makeUrl(h, p, path, token);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(7000);
+            int code = conn.getResponseCode();
+            java.io.InputStream in = code == 200 ? conn.getInputStream() : conn.getErrorStream();
+            if (in != null) {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[4096];
+                int n;
+                while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                in.close();
+                out = new String(bo.toByteArray(), "UTF-8");
+            }
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private void applyWallpaperStatus(org.json.JSONObject s) {
+        if (paused || wallpaperStatusView == null) return;
+        String mode = s.optString("mode", "none");
+        String file = s.optString("file", "");
+        boolean liveActive = s.optBoolean("liveActive", false);
+        String liveFile = s.optString("liveFile", "");
+        String err = s.optString("lastError", "");
+        String curStatic = s.optString("currentStatic", "");
+        StringBuilder sb = new StringBuilder();
+        if (liveActive) {
+            sb.append("Сейчас: живые обои — ").append(liveFile.isEmpty() ? "?" : liveFile);
+        } else if ("static".equals(mode) && !file.isEmpty()) {
+            sb.append("Сейчас: обои — ").append(file);
+        } else if (!curStatic.isEmpty()) {
+            String fname = curStatic;
+            int sep = Math.max(curStatic.lastIndexOf('\\'), curStatic.lastIndexOf('/'));
+            if (sep >= 0 && sep + 1 < curStatic.length()) fname = curStatic.substring(sep + 1);
+            sb.append("Сейчас: фон Windows — ").append(fname);
+        } else {
+            sb.append("Сейчас: обои не выбраны");
+        }
+        if (!err.isEmpty()) sb.append(" · ошибка: ").append(err);
+        wallpaperStatusView.setText(sb.toString());
+    }
+
+    private void applyWallpaperList(org.json.JSONObject o) {
+        if (paused || wallpaperGrid == null) return;
+        wallpaperGrid.removeAllViews();
+        org.json.JSONArray arr = o.optJSONArray("entries");
+        if (arr == null || arr.length() == 0) {
+            TextView empty = noteText("В папке обоев пока пусто. Нажмите «Загрузить с телефона», чтобы добавить картинку или видео.");
+            wallpaperGrid.addView(empty);
+            return;
+        }
+        LinearLayout row = rowBox();
+        int count = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject e = arr.optJSONObject(i);
+            if (e == null) continue;
+            String name = e.optString("name", "");
+            String type = e.optString("type", "image");
+            if (name.isEmpty()) continue;
+            boolean left = row.getChildCount() == 0;
+            row.addView(buildWallpaperTile(name, type, left));
+            count++;
+            if (row.getChildCount() == 2) {
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (count > 2) rlp.topMargin = dp(12);
+                wallpaperGrid.addView(row, rlp);
+                row = rowBox();
+            }
+        }
+        if (row.getChildCount() == 1) {
+            View spacer = new View(this);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, 1, 1f);
+            slp.leftMargin = dp(12);
+            spacer.setLayoutParams(slp);
+            row.addView(spacer);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (count > 1) rlp.topMargin = dp(12);
+            wallpaperGrid.addView(row, rlp);
+        } else if (row.getChildCount() == 2) {
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (count > 2) rlp.topMargin = dp(12);
+            wallpaperGrid.addView(row, rlp);
+        }
+    }
+
+    private LinearLayout buildWallpaperTile(final String name, final String type, boolean left) {
+        boolean video = "video".equals(type);
+        LinearLayout t = halfTile(0xFF1E293B, 148, left);
+        t.setClickable(true);
+
+        if (video) {
+            TextView play = tileLabel("▶", 34, 0xCCFFFFFF, true);
+            play.setGravity(Gravity.CENTER);
+            play.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            t.addView(play);
+        } else {
+            android.widget.ImageView iv = new android.widget.ImageView(this);
+            iv.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(round(FIELD, 12, 0));
+            t.addView(iv);
+            loadWallpaperThumb(name, iv);
+        }
+
+        TextView nm = tileLabel(name, 11, 0xFFFFFFFF, false);
+        nm.setSingleLine(true);
+        nm.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = dp(6);
+        nm.setLayoutParams(nlp);
+        t.addView(nm);
+
+        t.setOnClickListener(v -> openWallpaperDialog(name, type));
+        pressFeedback(t);
+        return t;
+    }
+
+    private void loadWallpaperThumb(final String name, final android.widget.ImageView view) {
+        if (name == null || name.isEmpty() || view == null) return;
+        final String h = host;
+        final int p = port;
+        new Thread(() -> {
+            android.graphics.Bitmap bmp = null;
+            try {
+                URL url = Net.makeUrl(h, p, "/api/wallpaper/thumb?name=" + wpEncode(name), token);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(6000);
+                if (conn.getResponseCode() == 200) {
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[4096];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    byte[] data = bo.toByteArray();
+                    bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+            final android.graphics.Bitmap result = bmp;
+            if (result != null) {
+                runOnUiThread(() -> {
+                    if (view.isAttachedToWindow()) view.setImageBitmap(result);
+                });
+            }
+        }).start();
+    }
+
+    private void openWallpaperDialog(final String name, final String type) {
+        boolean canStatic = "image".equals(type) || "gif".equals(type);
+        boolean canLive = "video".equals(type) || "gif".equals(type);
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        final java.util.ArrayList<String> actions = new java.util.ArrayList<>();
+        if (canStatic) {
+            labels.add("Установить как обои");
+            actions.add("static");
+        }
+        if (canLive) {
+            labels.add("Сделать живыми обоями");
+            actions.add("live");
+        }
+        labels.add("Удалить с ПК");
+        actions.add("delete");
+        new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    String act = actions.get(which);
+                    if ("static".equals(act)) {
+                        confirmWallpaperAction("Установить обои?",
+                                name + " станет фоном рабочего стола Windows.",
+                                () -> sendWallpaperCommand("/api/wallpaper/set?name=" + wpEncode(name) + "&fit=4", "Обои установлены"));
+                    } else if ("live".equals(act)) {
+                        confirmWallpaperAction("Сделать живыми обоями?",
+                                name + " будет проигрываться на рабочем столе. Остановить можно кнопкой «Остановить живые обои».",
+                                () -> sendWallpaperCommand("/api/wallpaper/live?name=" + wpEncode(name) + "&fit=4&mute=1", "Живые обои запущены"));
+                    } else {
+                        confirmWallpaperAction("Удалить файл?",
+                                name + " будет удалён из папки обоев на ПК.",
+                                () -> sendWallpaperCommand("/api/wallpaper/delete?name=" + wpEncode(name), "Файл удалён"));
+                    }
+                })
+                .show();
+    }
+
+    private void confirmWallpaperAction(String title, String msg, final Runnable action) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Да", (d, w) -> action.run())
+                .show();
+    }
+
+    private void sendWallpaperCommand(final String path, final String okMsg) {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused) return;
+        new Thread(() -> {
+            String out = "Нет связи с ПК";
+            try {
+                String resp = httpGetText(h, p, path);
+                if (resp != null) {
+                    org.json.JSONObject o = new org.json.JSONObject(resp);
+                    if (o.optBoolean("ok", false)) {
+                        out = okMsg;
+                    } else {
+                        String err = o.optString("error", "");
+                        out = err.isEmpty() ? "Ошибка выполнения команды" : err;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final String msg = out;
+            runOnUiThread(() -> {
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                fetchWallpaper();
+            });
+        }).start();
+    }
+
+    private static String wpEncode(String s) {
+        try {
+            return java.net.URLEncoder.encode(s, "UTF-8");
+        } catch (Exception e) {
+            return s;
+        }
+    }
+
+    private void uploadWallpaperFromUri(final Uri uri) {
+        if (uri == null) return;
+        final String h = host;
+        final int p = port;
+        new Thread(() -> {
+            String out;
+            try {
+                String name = null;
+                android.database.Cursor c = null;
+                try {
+                    c = getContentResolver().query(uri, null, null, null, null);
+                    if (c != null && c.moveToFirst()) {
+                        int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                        if (idx >= 0) name = c.getString(idx);
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (c != null) {
+                        try { c.close(); } catch (Exception ignored) { }
+                    }
+                }
+                if (name == null || name.trim().isEmpty()) {
+                    name = uri.getLastPathSegment();
+                    if (name != null) {
+                        int slash = name.lastIndexOf('/');
+                        if (slash >= 0) name = name.substring(slash + 1);
+                    }
+                }
+                if (name == null || name.trim().isEmpty()) name = "wallpaper.jpg";
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                java.io.InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new Exception("Не удалось открыть файл");
+                byte[] b = new byte[8192];
+                int n;
+                while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                in.close();
+                byte[] data = bo.toByteArray();
+                URL url = Net.makeUrl(h, p, "/api/wallpaper/upload?name=" + wpEncode(name), token);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(120000);
+                conn.setFixedLengthStreamingMode(data.length);
+                conn.setRequestProperty("Content-Type", "application/octet-stream");
+                java.io.OutputStream os = conn.getOutputStream();
+                os.write(data);
+                os.close();
+                int code = conn.getResponseCode();
+                java.io.InputStream rin = code == 200 ? conn.getInputStream() : conn.getErrorStream();
+                String resp = "";
+                if (rin != null) {
+                    java.io.ByteArrayOutputStream rb = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int rn;
+                    while ((rn = rin.read(buf)) > 0) rb.write(buf, 0, rn);
+                    rin.close();
+                    resp = new String(rb.toByteArray(), "UTF-8");
+                }
+                conn.disconnect();
+                org.json.JSONObject o = new org.json.JSONObject(resp);
+                out = o.optBoolean("ok", false) ? "Загружено: " + name : o.optString("error", "Ошибка загрузки");
+            } catch (Exception e) {
+                out = "Ошибка загрузки: " + e.getMessage();
+            }
+            final String msg = out;
+            runOnUiThread(() -> {
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                fetchWallpaper();
+            });
+        }).start();
     }
 
     // ---------- вкладка Настройки ----------
