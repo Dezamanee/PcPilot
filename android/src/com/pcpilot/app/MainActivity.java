@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
     private static final int TAB_UPDATES = 11;
     private static final int REQUEST_SCREEN = 4242;
     private static final int REQUEST_WALLPAPER = 4243;
+    private static final int REQUEST_AVATAR = 4244;
 
     private SharedPreferences prefs;
     private FrameLayout content;
@@ -59,7 +60,8 @@ public class MainActivity extends Activity {
     private TextView backBtn;
     private View drawerScrim;
     private LinearLayout drawerPanel;
-    private TextView drawerAvatarView;
+    private TextView drawerAvatarLetter;
+    private android.widget.ImageView drawerAvatarImage;
     private TextView drawerNickView;
     private boolean drawerOpen = false;
     private int drawerWidthPx = 0;
@@ -298,17 +300,29 @@ public class MainActivity extends Activity {
         });
         pressFeedback(profile);
 
-        TextView avatar = new TextView(this);
-        drawerAvatarView = avatar;
-        avatar.setTextSize(22);
-        avatar.setTextColor(0xFFFFFFFF);
-        avatar.setTypeface(null, android.graphics.Typeface.BOLD);
-        avatar.setGravity(Gravity.CENTER);
+        FrameLayout avatar = new FrameLayout(this);
         avatar.setBackground(round(0xFF7C3AED, 999, 0));
-        avatar.setText(profileInitial());
+        avatar.setClipToOutline(true);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(48), dp(48));
         alp.rightMargin = dp(12);
         profile.addView(avatar, alp);
+
+        TextView letter = new TextView(this);
+        drawerAvatarLetter = letter;
+        letter.setTextSize(22);
+        letter.setTextColor(0xFFFFFFFF);
+        letter.setTypeface(null, android.graphics.Typeface.BOLD);
+        letter.setGravity(Gravity.CENTER);
+        letter.setText(profileInitial());
+        avatar.addView(letter, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        android.widget.ImageView avatarImg = new android.widget.ImageView(this);
+        drawerAvatarImage = avatarImg;
+        avatarImg.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        avatarImg.setVisibility(View.GONE);
+        avatar.addView(avatarImg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
@@ -351,6 +365,8 @@ public class MainActivity extends Activity {
     }
 
     private String profileNick() {
+        String custom = prefs == null ? "" : prefs.getString("nick", "");
+        if (custom != null && !custom.trim().isEmpty()) return custom.trim();
         if (!pcName.isEmpty()) return pcName;
         if (!host.isEmpty()) return host;
         return "PcPilot";
@@ -361,9 +377,44 @@ public class MainActivity extends Activity {
         return n.isEmpty() ? "P" : n.substring(0, 1).toUpperCase();
     }
 
+    private android.graphics.Bitmap loadAvatarBitmap() {
+        if (prefs == null) return null;
+        String path = prefs.getString("avatar", "");
+        if (path == null || path.isEmpty()) return null;
+        try {
+            java.io.File f = new java.io.File(path);
+            if (!f.exists() || f.length() == 0) return null;
+            return android.graphics.BitmapFactory.decodeFile(path);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void applyAvatar(android.widget.ImageView image, TextView letter) {
+        android.graphics.Bitmap bmp = loadAvatarBitmap();
+        if (image != null) {
+            if (bmp != null) {
+                image.setImageBitmap(bmp);
+                image.setVisibility(View.VISIBLE);
+            } else {
+                image.setImageDrawable(null);
+                image.setVisibility(View.GONE);
+            }
+        }
+        if (letter != null) {
+            if (bmp != null) {
+                letter.setVisibility(View.INVISIBLE);
+            } else {
+                letter.setVisibility(View.VISIBLE);
+                letter.setText(profileInitial());
+            }
+        }
+    }
+
     private void refreshDrawerProfile() {
         if (drawerNickView != null) drawerNickView.setText(profileNick());
-        if (drawerAvatarView != null) drawerAvatarView.setText(profileInitial());
+        if (drawerAvatarLetter != null) drawerAvatarLetter.setText(profileInitial());
+        applyAvatar(drawerAvatarImage, drawerAvatarLetter);
     }
 
     private View drawerItem(String title, String sub, int color, final Runnable onClick) {
@@ -1011,6 +1062,12 @@ public class MainActivity extends Activity {
         if (requestCode == REQUEST_WALLPAPER) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 uploadWallpaperFromUri(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQUEST_AVATAR) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                saveAvatarFromUri(data.getData());
             }
             return;
         }
@@ -2649,7 +2706,90 @@ public class MainActivity extends Activity {
 
         LinearLayout head = makeCard();
         head.addView(titleText("Профиль"));
-        head.addView(bodyText(connectionLine()));
+
+        LinearLayout topRow = rowBox();
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        topRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout avatar = new FrameLayout(this);
+        avatar.setBackground(round(0xFF7C3AED, 999, 0));
+        avatar.setClipToOutline(true);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        alp.rightMargin = dp(14);
+        topRow.addView(avatar, alp);
+
+        TextView letter = new TextView(this);
+        letter.setTextSize(30);
+        letter.setTextColor(0xFFFFFFFF);
+        letter.setTypeface(null, android.graphics.Typeface.BOLD);
+        letter.setGravity(Gravity.CENTER);
+        avatar.addView(letter, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        android.widget.ImageView img = new android.widget.ImageView(this);
+        img.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        img.setVisibility(View.GONE);
+        avatar.addView(img, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout nickCol = new LinearLayout(this);
+        nickCol.setOrientation(LinearLayout.VERTICAL);
+        topRow.addView(nickCol, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView nickView = tileLabel(profileNick(), 20, TEXT, true);
+        nickView.setSingleLine(true);
+        nickView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nickCol.addView(nickView);
+        TextView statusText = tileLabel(connectionLine(), 11, MUTED, false);
+        statusText.setMaxLines(2);
+        nickCol.addView(statusText);
+
+        head.addView(topRow);
+        applyAvatar(img, letter);
+
+        LinearLayout btnRow = rowBox();
+        Button pick = new Button(this);
+        pick.setAllCaps(false);
+        pick.setText("Сменить аватарку");
+        pick.setTextSize(13);
+        pick.setTextColor(0xFFFFFFFF);
+        pick.setBackground(round(0xFF7C3AED, 14, 0));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        plp.rightMargin = dp(10);
+        plp.topMargin = dp(14);
+        pick.setLayoutParams(plp);
+        pick.setOnClickListener(v -> pickAvatar());
+        btnRow.addView(pick);
+
+        Button nickBtn = new Button(this);
+        nickBtn.setAllCaps(false);
+        nickBtn.setText("Сменить никнейм");
+        nickBtn.setTextSize(13);
+        nickBtn.setTextColor(TEXT);
+        nickBtn.setBackground(round(FIELD, 14, STROKE));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        nlp.topMargin = dp(14);
+        nickBtn.setLayoutParams(nlp);
+        nickBtn.setOnClickListener(v -> showEditNickDialog());
+        btnRow.addView(nickBtn);
+        head.addView(btnRow);
+
+        String customNick = prefs.getString("nick", "");
+        String customAvatar = prefs.getString("avatar", "");
+        if (!customNick.isEmpty() || !customAvatar.isEmpty()) {
+            Button reset = new Button(this);
+            reset.setAllCaps(false);
+            reset.setText("Сбросить профиль");
+            reset.setTextSize(13);
+            reset.setTextColor(RED);
+            reset.setBackground(round(FIELD, 14, STROKE));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+            rlp.topMargin = dp(10);
+            reset.setOnClickListener(v -> resetProfile());
+            head.addView(reset, rlp);
+        }
         box.addView(head);
 
         LinearLayout info = makeCard();
@@ -2698,6 +2838,105 @@ public class MainActivity extends Activity {
         v.setGravity(Gravity.END);
         row.addView(v);
         return row;
+    }
+
+    private void pickAvatar() {
+        try {
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.setType("image/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(Intent.createChooser(pick, "Выберите аватарку"), REQUEST_AVATAR);
+        } catch (Exception e) {
+            Toast.makeText(this, "Не удалось открыть выбор файла", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showEditNickDialog() {
+        final EditText input = new EditText(this);
+        input.setText(prefs.getString("nick", ""));
+        input.setHint("Никнейм");
+        input.setHintTextColor(FAINT);
+        input.setTextColor(TEXT);
+        input.setTextSize(16);
+        input.setSingleLine(true);
+        input.setSelection(input.getText().length());
+        input.setBackground(round(FIELD, 12, STROKE));
+        input.setPadding(dp(12), dp(12), dp(12), dp(12));
+        input.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(18), dp(10), dp(18), 0);
+        wrap.addView(input);
+        new AlertDialog.Builder(this)
+                .setTitle("Никнейм")
+                .setMessage("Оставьте пустым — вернётся имя ПК.")
+                .setView(wrap)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    String v = input.getText().toString().trim();
+                    prefs.edit().putString("nick", v).apply();
+                    refreshDrawerProfile();
+                    if (tab == TAB_PROFILE) selectTab(TAB_PROFILE);
+                })
+                .show();
+    }
+
+    private void resetProfile() {
+        prefs.edit().remove("nick").remove("avatar").apply();
+        try {
+            new java.io.File(getFilesDir(), "avatar.jpg").delete();
+        } catch (Exception ignored) {
+        }
+        Toast.makeText(this, "Профиль сброшен", Toast.LENGTH_SHORT).show();
+        refreshDrawerProfile();
+        if (tab == TAB_PROFILE) selectTab(TAB_PROFILE);
+    }
+
+    private void saveAvatarFromUri(final Uri uri) {
+        if (uri == null) return;
+        new Thread(() -> {
+            String msg;
+            try {
+                java.io.InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new Exception("нет файла");
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                in.close();
+                byte[] all = bo.toByteArray();
+                android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeByteArray(all, 0, all.length, bounds);
+                int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                if (maxDim <= 0) throw new Exception("не картинка");
+                int sample = 1;
+                while (maxDim / sample > 1024) sample *= 2;
+                android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                android.graphics.Bitmap src = android.graphics.BitmapFactory.decodeByteArray(all, 0, all.length, opts);
+                if (src == null) throw new Exception("не картинка");
+                int side = Math.min(src.getWidth(), src.getHeight());
+                android.graphics.Bitmap square = android.graphics.Bitmap.createBitmap(src,
+                        (src.getWidth() - side) / 2, (src.getHeight() - side) / 2, side, side);
+                int outSize = Math.min(side, 512);
+                android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(square, outSize, outSize, true);
+                java.io.File f = new java.io.File(getFilesDir(), "avatar.jpg");
+                java.io.FileOutputStream os = new java.io.FileOutputStream(f);
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, os);
+                os.close();
+                prefs.edit().putString("avatar", f.getAbsolutePath()).apply();
+                msg = "Аватарка обновлена";
+            } catch (Exception e) {
+                msg = "Не удалось сохранить аватарку";
+            }
+            final String out = msg;
+            runOnUiThread(() -> {
+                Toast.makeText(this, out, Toast.LENGTH_SHORT).show();
+                refreshDrawerProfile();
+                if (tab == TAB_PROFILE) selectTab(TAB_PROFILE);
+            });
+        }).start();
     }
 
     // ---------- вкладка Обновления ----------
