@@ -1727,13 +1727,28 @@ public class MainActivity extends Activity {
         };
 
         save.setOnClickListener(v -> {
-            host = ip.getText().toString().trim();
-            try {
-                port = Integer.parseInt(portInput.getText().toString().trim());
-            } catch (NumberFormatException e) {
-                port = 8081;
+            String raw = ip.getText().toString().trim();
+            raw = raw.replaceFirst("(?i)^https?://", "");
+            int slash = raw.indexOf('/');
+            if (slash >= 0) raw = raw.substring(0, slash);
+            String portPart = null;
+            int colon = raw.indexOf(':');
+            if (colon > 0 && raw.indexOf(':', colon + 1) < 0) {
+                portPart = raw.substring(colon + 1).trim();
+                raw = raw.substring(0, colon);
             }
+            host = raw.trim();
+            int pVal = 8081;
+            try {
+                pVal = Integer.parseInt(portPart != null && !portPart.isEmpty()
+                        ? portPart : portInput.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                pVal = 8081;
+            }
+            port = pVal;
             token = tokenInput.getText().toString().trim();
+            ip.setText(host);
+            portInput.setText(String.valueOf(port));
             prefs.edit().putString("host", host).putInt("port", port).putString("token", token).apply();
             paused = false;
             connected = false;
