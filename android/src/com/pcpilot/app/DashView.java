@@ -736,24 +736,35 @@ public class DashView extends View {
     }
 
     private void iconClipboard(Canvas canvas, float cx, float cy, float s, int color) {
-        strokeStyle(1.8f * s, color);
-        rectF.set(cx - 9 * d * s, cy - 9 * d * s, cx + 9 * d * s, cy + 11 * d * s);
-        canvas.drawRoundRect(rectF, 2.5f * d * s, 2.5f * d * s, p);
         fillStyle(color);
-        canvas.drawRoundRect(cx - 5 * d * s, cy - 12 * d * s, cx + 5 * d * s, cy - 7 * d * s,
+        canvas.drawRoundRect(cx - 9 * d * s, cy - 8 * d * s, cx + 9 * d * s, cy + 11 * d * s,
+                2.6f * d * s, 2.6f * d * s, p);
+        fillStyle(0xFF171B22);
+        canvas.drawRoundRect(cx - 6.6f * d * s, cy - 4.4f * d * s, cx + 6.6f * d * s, cy + 8.6f * d * s,
+                1.6f * d * s, 1.6f * d * s, p);
+        fillStyle(color);
+        canvas.drawRoundRect(cx - 4.4f * d * s, cy - 11.5f * d * s, cx + 4.4f * d * s, cy - 6 * d * s,
                 2 * d * s, 2 * d * s, p);
-        strokeStyle(1.6f * s, color);
-        canvas.drawLine(cx - 5 * d * s, cy - 2 * d * s, cx + 5 * d * s, cy - 2 * d * s, p);
-        canvas.drawLine(cx - 5 * d * s, cy + 2 * d * s, cx + 5 * d * s, cy + 2 * d * s, p);
-        canvas.drawLine(cx - 5 * d * s, cy + 6 * d * s, cx + 2 * d * s, cy + 6 * d * s, p);
+        fillStyle(0xFF171B22);
+        canvas.drawRoundRect(cx - 4 * d * s, cy - 1.2f * d * s, cx + 4 * d * s, cy + 0.6f * d * s,
+                0.9f * d * s, 0.9f * d * s, p);
+        canvas.drawRoundRect(cx - 4 * d * s, cy + 2.4f * d * s, cx + 4 * d * s, cy + 4.2f * d * s,
+                0.9f * d * s, 0.9f * d * s, p);
+        canvas.drawRoundRect(cx - 4 * d * s, cy + 6f * d * s, cx + 1 * d * s, cy + 7.8f * d * s,
+                0.9f * d * s, 0.9f * d * s, p);
     }
 
     private void iconTouchpad(Canvas canvas, float cx, float cy, float s, int color) {
-        strokeStyle(1.8f * s, color);
-        rectF.set(cx - 10 * d * s, cy - 12 * d * s, cx + 10 * d * s, cy + 12 * d * s);
-        canvas.drawRoundRect(rectF, 4 * d * s, 4 * d * s, p);
         fillStyle(color);
-        canvas.drawCircle(cx, cy, 2 * d * s, p);
+        canvas.drawRoundRect(cx - 10.5f * d * s, cy - 11.5f * d * s, cx + 10.5f * d * s, cy + 11.5f * d * s,
+                4.2f * d * s, 4.2f * d * s, p);
+        fillStyle(0xFF171B22);
+        canvas.drawRoundRect(cx - 7.6f * d * s, cy - 8.6f * d * s, cx + 7.6f * d * s, cy + 8.6f * d * s,
+                2.4f * d * s, 2.4f * d * s, p);
+        fillStyle(color);
+        canvas.drawCircle(cx, cy - 0.5f * d * s, 2.7f * d * s, p);
+        canvas.drawRoundRect(cx - 1.4f * d * s, cy - 0.5f * d * s, cx + 1.4f * d * s, cy + 6f * d * s,
+                1.4f * d * s, 1.4f * d * s, p);
     }
 
     private void iconChat(Canvas canvas, float cx, float cy, float s, int color) {

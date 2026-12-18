@@ -18,7 +18,20 @@ internal sealed class DashController
     [StructLayout(LayoutKind.Explicit)]
     private struct InputUnion
     {
+        [FieldOffset(0)] public MOUSEINPUT mi;
         [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -29,6 +42,14 @@ internal sealed class DashController
         public uint dwFlags;
         public uint time;
         public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
     }
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -231,7 +252,7 @@ internal sealed class DashController
                 foreach (ushort vk in keys) inputs.Add(KeyInput(vk, false));
                 for (int i = keys.Count - 1; i >= 0; i--) inputs.Add(KeyInput(keys[i], true));
                 uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(INPUT)));
-                return sent == inputs.Count;
+                return sent > 0;
             }
             catch
             {
@@ -267,29 +288,61 @@ internal sealed class DashController
 
     public object ClipboardGet()
     {
+        string text = "";
+        var th = new Thread(() =>
+        {
+            try
+            {
+                if (System.Windows.Forms.Clipboard.ContainsText())
+                    text = System.Windows.Forms.Clipboard.GetText() ?? "";
+            }
+            catch
+            {
+            }
+        });
+        th.SetApartmentState(ApartmentState.STA);
+        th.IsBackground = true;
+        th.Start();
+        th.Join(1500);
         try
         {
-            if (File.Exists(_clipboardFile))
-                return new { ok = true, text = File.ReadAllText(_clipboardFile) };
+            Directory.CreateDirectory(Path.GetDirectoryName(_clipboardFile)!);
+            File.WriteAllText(_clipboardFile, text);
         }
         catch
         {
         }
-        return new { ok = true, text = "" };
+        return new { ok = true, text };
     }
 
     public (bool ok, string? error) ClipboardSetText(string? text)
     {
+        string value = text ?? "";
+        bool clipOk = false;
+        var th = new Thread(() =>
+        {
+            try
+            {
+                System.Windows.Forms.Clipboard.SetText(value);
+                clipOk = true;
+            }
+            catch
+            {
+            }
+        });
+        th.SetApartmentState(ApartmentState.STA);
+        th.IsBackground = true;
+        th.Start();
+        th.Join(1500);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_clipboardFile)!);
-            File.WriteAllText(_clipboardFile, text ?? "");
-            return (true, null);
+            File.WriteAllText(_clipboardFile, value);
         }
-        catch (Exception ex)
+        catch
         {
-            return (false, ex.Message);
         }
+        return clipOk ? (true, null) : (false, "Не удалось записать в буфер обмена Windows");
     }
 
     public (bool ok, long freedMb) TrimMemory()

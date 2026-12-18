@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_WALLPAPER = 4243;
     private static final int REQUEST_AVATAR = 4244;
     private static final String DEFAULT_SCENARIOS_JSON =
-            "[\"Тест\",\"Тест 2\",\"Игра\",\"Стрим\",\"Работа\",\"Офис\"]";
+            "[\"Тест\",\"Игра\",\"Стрим\",\"Работа\",\"Офис\"]";
 
     private SharedPreferences prefs;
     private FrameLayout content;
@@ -262,6 +262,7 @@ public class MainActivity extends Activity {
         host = prefs.getString("host", "");
         port = prefs.getInt("port", 8081);
         token = prefs.getString("token", "");
+        migrateScenarios();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -317,14 +318,15 @@ public class MainActivity extends Activity {
     private LinearLayout buildDrawer() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(round(CARD, 0, 0));
-        panel.setPadding(dp(16), dp(22), dp(14), dp(16));
+        panel.setBackground(round(0xFF0E1116, 0, 0));
+        panel.setPadding(dp(14), dp(20), dp(12), dp(16));
         panel.setElevation(dp(12));
 
         LinearLayout profile = new LinearLayout(this);
         profile.setOrientation(LinearLayout.HORIZONTAL);
         profile.setGravity(Gravity.CENTER_VERTICAL);
-        profile.setPadding(dp(4), dp(2), dp(4), dp(10));
+        profile.setBackground(round(0xFF171B22, 20, 0xFF252B34));
+        profile.setPadding(dp(12), dp(12), dp(12), dp(12));
         profile.setClickable(true);
         profile.setOnClickListener(v -> {
             closeDrawer();
@@ -333,15 +335,15 @@ public class MainActivity extends Activity {
         pressFeedback(profile);
 
         FrameLayout avatar = new FrameLayout(this);
-        avatar.setBackground(round(0xFF7C3AED, 999, 0));
+        avatar.setBackground(round(0xFFFF7A45, 999, 0));
         avatar.setClipToOutline(true);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(46), dp(46));
         alp.rightMargin = dp(12);
         profile.addView(avatar, alp);
 
         TextView letter = new TextView(this);
         drawerAvatarLetter = letter;
-        letter.setTextSize(22);
+        letter.setTextSize(20);
         letter.setTextColor(0xFFFFFFFF);
         letter.setTypeface(null, android.graphics.Typeface.BOLD);
         letter.setGravity(Gravity.CENTER);
@@ -361,35 +363,30 @@ public class MainActivity extends Activity {
         profile.addView(names, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        drawerNickView = tileLabel(profileNick(), 18, TEXT, true);
+        drawerNickView = tileLabel(profileNick(), 17, 0xFFF1F3F6, true);
         drawerNickView.setSingleLine(true);
         drawerNickView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         names.addView(drawerNickView);
+        names.addView(tileLabel("профиль", 11, 0xFF8A93A0, false));
 
         panel.addView(profile);
 
-        TextView sep = new TextView(this);
-        panel.addView(sep, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
-        sep.setBackgroundColor(STROKE);
-        LinearLayout.LayoutParams sepLp = (LinearLayout.LayoutParams) sep.getLayoutParams();
-        sepLp.topMargin = dp(10);
-        sepLp.bottomMargin = dp(6);
-        sep.setLayoutParams(sepLp);
-
-        panel.addView(drawerItem("Справка", "Как подключить и что умеет", 0xFF2563EB,
+        panel.addView(drawerItem("Справка", "как подключить и что умеет", R.drawable.ic_system,
                 () -> selectTab(TAB_HELP)));
-        panel.addView(drawerItem("Настройки", "Адрес ПК, порт и токен", 0xFF0D9488,
+        panel.addView(drawerItem("Настройки", "адрес ПК, порт и токен", R.drawable.ic_settings,
                 () -> selectTab(TAB_SETTINGS)));
-        panel.addView(drawerItem("Обновления", "Версия и установка новой", 0xFFEA580C,
+        panel.addView(drawerItem("Обновления", "версия и установка новой", R.drawable.ic_refresh,
                 () -> selectTab(TAB_UPDATES)));
 
         View spacer = new View(this);
         panel.addView(spacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView close = tileLabel("Закрыть", 14, ACCENT, true);
-        close.setPadding(dp(6), dp(12), dp(6), dp(6));
+        TextView close = tileLabel("Закрыть", 14, 0xFFFF7A45, true);
+        close.setGravity(Gravity.CENTER);
+        close.setBackground(round(0xFF171B22, 18, 0xFF252B34));
+        close.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
         close.setOnClickListener(v -> closeDrawer());
         panel.addView(close);
 
@@ -449,27 +446,38 @@ public class MainActivity extends Activity {
         applyAvatar(drawerAvatarImage, drawerAvatarLetter);
     }
 
-    private View drawerItem(String title, String sub, int color, final Runnable onClick) {
+    private View drawerItem(String title, String sub, int iconRes, final Runnable onClick) {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setBackground(round(FIELD, 16, STROKE));
-        row.setPadding(dp(14), dp(12), dp(12), dp(12));
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(round(0xFF171B22, 18, 0xFF252B34));
+        row.setPadding(dp(12), dp(10), dp(10), dp(10));
         row.setClickable(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
         row.setLayoutParams(lp);
 
-        LinearLayout top = rowBox();
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        View dot = new View(this);
-        dot.setBackground(round(color, 6, 0));
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(12), dp(12));
-        dotLp.rightMargin = dp(10);
-        top.addView(dot, dotLp);
-        top.addView(tileLabel(title, 17, TEXT, true));
-        row.addView(top);
-        row.addView(tileLabel(sub, 11, MUTED, false));
+        FrameLayout iconWrap = new FrameLayout(this);
+        iconWrap.setBackground(round(0xFF232830, 12, 0));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        ilp.rightMargin = dp(12);
+        row.addView(iconWrap, ilp);
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(0xFFFF7A45);
+        iconWrap.addView(icon, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.addView(tileLabel(title, 15, 0xFFF1F3F6, true));
+        texts.addView(tileLabel(sub, 11, 0xFF8A93A0, false));
+
+        android.widget.ImageView chevron = new android.widget.ImageView(this);
+        chevron.setImageResource(R.drawable.ic_chevron);
+        chevron.setColorFilter(0xFF5A6472);
+        row.addView(chevron, new LinearLayout.LayoutParams(dp(16), dp(16)));
 
         row.setOnClickListener(v -> {
             closeDrawer();
@@ -606,6 +614,45 @@ public class MainActivity extends Activity {
         renderScenarioChips();
         applyScenarioToDash();
         return root;
+    }
+
+    private void migrateScenarios() {
+        if (prefs == null) return;
+        String raw = prefs.getString("dash_scenarios", "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            int removeIdx = -1;
+            for (int i = 0; i < arr.length(); i++) {
+                if ("Тест 2".equals(arr.optString(i))) {
+                    removeIdx = i;
+                    break;
+                }
+            }
+            if (removeIdx < 0) return;
+            org.json.JSONArray out = new org.json.JSONArray();
+            java.util.List<String> layouts = new java.util.ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                layouts.add(prefs.getString("dash_layout_" + i, null));
+                if (i != removeIdx) out.put(arr.optString(i));
+            }
+            android.content.SharedPreferences.Editor ed = prefs.edit();
+            for (int i = 0; i < arr.length(); i++) ed.remove("dash_layout_" + i);
+            int j = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                if (i == removeIdx) continue;
+                String l = layouts.get(i);
+                if (l != null) ed.putString("dash_layout_" + j, l);
+                j++;
+            }
+            ed.putString("dash_scenarios", out.toString());
+            int active = prefs.getInt("dash_active", 0);
+            if (active > removeIdx) active--;
+            if (active >= out.length()) active = Math.max(0, out.length() - 1);
+            ed.putInt("dash_active", active);
+            ed.apply();
+        } catch (Exception ignored) {
+        }
     }
 
     private void renderScenarioChips() {
@@ -780,7 +827,7 @@ public class MainActivity extends Activity {
                 return new org.json.JSONArray(
                         "[\"broadcast\",\"record\",\"scene\",\"fps\",\"mic\",\"repeat\",\"vol\",\"chat\",\"hotkey\",\"sound\"]");
             }
-            if (name.equals("Игра") || name.equals("Тест 2")) {
+            if (name.equals("Игра")) {
                 return new org.json.JSONArray(
                         "[\"fps\",\"gpu\",\"cpu\",\"ping\",\"mic\",\"vol\",\"media\",\"prepare\",\"repeat\",\"lock\"]");
             }
@@ -2150,56 +2197,69 @@ public class MainActivity extends Activity {
     }
 
     // ---------- вкладка Система ----------
-    private TextView addSysTile(LinearLayout row, String name, String unit, int bg, boolean first, int valueSize) {
+    private TextView addSysTile(LinearLayout row, String title, String sub, boolean first) {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
-        t.setPadding(dp(10), dp(12), dp(10), dp(12));
-        t.setBackground(round(bg, 24, 0));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(110), 1f);
-        if (!first) lp.leftMargin = dp(10);
+        t.setPadding(dp(12), dp(12), dp(12), dp(10));
+        t.setBackground(round(0xFF171B22, 20, 0xFF252B34));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(108), 1f);
+        if (!first) lp.leftMargin = dp(8);
         t.setLayoutParams(lp);
-        t.addView(tileLabel(name, 11, 0xDDFFFFFF, false));
-        TextView val = tileLabel("—", valueSize, 0xFFFFFFFF, true);
+        TextView val = tileLabel("—", 25, 0xFFF1F3F6, true);
         val.setSingleLine(true);
+        val.setAutoSizeTextTypeUniformWithConfiguration(10, 25, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         t.addView(val);
-        t.addView(tileLabel(unit, 10, 0xCCFFFFFF, false));
-        if ("ЦП".equals(name)) sysCpuView = val;
-        else if ("Память".equals(name)) sysRamView = val;
-        else if ("GPU".equals(name)) sysGpuView = val;
-        else if ("Диск".equals(name)) sysDiskView = val;
-        else if ("Сеть".equals(name)) sysNetView = val;
+        View sp = new View(this);
+        t.addView(sp, new LinearLayout.LayoutParams(1, 0, 1f));
+        t.addView(tileLabel(title, 12, 0xFFF1F3F6, true));
+        t.addView(tileLabel(sub, 10, 0xFF8A93A0, false));
         row.addView(t);
         return val;
     }
 
+    private LinearLayout sysCard() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(14), dp(14), dp(14), dp(14));
+        c.setBackground(round(0xFF12161C, 20, 0xFF252B34));
+        return c;
+    }
+
     private View systemTab() {
         LinearLayout box = column();
+        box.setPadding(dp(10), dp(8), dp(10), dp(14));
 
         LinearLayout row1 = rowBox();
-        addSysTile(row1, "ЦП", "% загрузки", 0xFF2563EB, true, 24);
-        addSysTile(row1, "Память", "ОЗУ", 0xFF9333EA, false, 24);
-        addSysTile(row1, "GPU", "загрузка", 0xFF0891B2, false, 24);
+        sysCpuView = addSysTile(row1, "ЦП", "загрузка", true);
+        sysRamView = addSysTile(row1, "Память", "ОЗУ", false);
+        sysGpuView = addSysTile(row1, "GPU", "загрузка", false);
         box.addView(row1);
 
         LinearLayout row2 = rowBox();
-        addSysTile(row2, "Диск", "занято", 0xFFD97706, true, 22);
-        addSysTile(row2, "Сеть", "↓ / ↑ КБ/с", 0xFF0D9488, false, 16);
-        box.addView(row2, gap(row2));
+        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2lp.topMargin = dp(8);
+        sysDiskView = addSysTile(row2, "Диск", "занято", true);
+        sysNetView = addSysTile(row2, "Сеть", "↓ / ↑ КБ/с", false);
+        box.addView(row2, r2lp);
 
-        TextView detail = bodyText("Загрузка данных о системе…");
-        sysDetailView = detail;
-        box.addView(detail, gap(detail));
+        LinearLayout detailCard = sysCard();
+        sysDetailView = tileLabel("Загрузка данных о системе…", 13, 0xFFE6EAF0, false);
+        detailCard.addView(sysDetailView);
+        box.addView(detailCard, gap(detailCard));
 
-        TextView upd = noteText("Обновление данных…");
-        sysUpdatedView = upd;
-        upd.setOnClickListener(v -> {
+        sysUpdatedView = tileLabel("Обновление данных…", 10, 0xFF8A93A0, false);
+        sysUpdatedView.setOnClickListener(v -> {
             if (connected) fetchSystem();
         });
-        box.addView(upd, gap(upd));
+        box.addView(sysUpdatedView, gap(sysUpdatedView));
 
-        LinearLayout card = makeCard();
-        card.addView(titleText("Процессы ПК"));
-        card.addView(bodyText("Топ процессов по памяти. Нажмите «Завершить», чтобы закрыть процесс на ПК."));
+        LinearLayout card = sysCard();
+        card.addView(tileLabel("Процессы ПК", 15, 0xFFF1F3F6, true));
+        TextView hint = tileLabel("Топ процессов по памяти. Нажмите «Завершить», чтобы закрыть процесс на ПК.",
+                11, 0xFF8A93A0, false);
+        hint.setPadding(0, dp(4), 0, 0);
+        card.addView(hint);
         processListBox = new LinearLayout(this);
         processListBox.setOrientation(LinearLayout.VERTICAL);
         card.addView(processListBox);
