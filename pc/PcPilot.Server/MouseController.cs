@@ -83,6 +83,31 @@ internal sealed class MouseController
         }
     }
 
+    public bool MoveToNormalized(double nx, double ny)
+    {
+        if (double.IsNaN(nx) || double.IsNaN(ny)) return false;
+        nx = Math.Clamp(nx, 0.0, 1.0);
+        ny = Math.Clamp(ny, 0.0, 1.0);
+        lock (_gate)
+        {
+            try
+            {
+                int vx = GetSystemMetrics(SmXVirtualScreen);
+                int vy = GetSystemMetrics(SmYVirtualScreen);
+                int vw = GetSystemMetrics(SmCxVirtualScreen);
+                int vh = GetSystemMetrics(SmCyVirtualScreen);
+                if (vw <= 0 || vh <= 0) return false;
+                int x = vx + (int)Math.Round(nx * (vw - 1));
+                int y = vy + (int)Math.Round(ny * (vh - 1));
+                return SetCursorPos(x, y);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     public bool Click(string? button)
     {
         return (button ?? "").ToLowerInvariant() switch

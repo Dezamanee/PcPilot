@@ -21,6 +21,8 @@ internal sealed class HttpServer : IDisposable
     private readonly MouseController _mouse;
     private readonly ScreenHub _screen;
     private readonly VirtualCamBridge _vcam;
+    private readonly WallpaperController _wallpaper;
+    private readonly PcScreenController _pcscreen = new();
     private readonly CancellationTokenSource _cts = new();
 
     private const string ScreenPageHtml =
@@ -45,7 +47,8 @@ internal sealed class HttpServer : IDisposable
     public int Port { get; }
 
     public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd,
-        SystemController system, MouseController mouse, ScreenHub screen, VirtualCamBridge vcam)
+        SystemController system, MouseController mouse, ScreenHub screen, VirtualCamBridge vcam,
+        WallpaperController wallpaper)
     {
         Port = port;
         _presence = presence;
@@ -55,12 +58,13 @@ internal sealed class HttpServer : IDisposable
         _mouse = mouse;
         _screen = screen;
         _vcam = vcam;
+        _wallpaper = wallpaper;
         _listener = new TcpListener(IPAddress.Any, port);
     }
 
-    private static int QueryInt(Dictionary<string, string> query, string key)
+    private static int QueryInt(Dictionary<string, string> query, string key, int def = 0)
     {
-        return query.TryGetValue(key, out var value) && int.TryParse(value, out var parsed) ? parsed : 0;
+        return (query.TryGetValue(key, out var value) && int.TryParse(value, out var parsed)) ? parsed : def;
     }
 
     private static bool IsLocalClient(TcpClient client)
@@ -351,6 +355,38 @@ internal sealed class HttpServer : IDisposable
                         body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
                         break;
                     }
+                    case "/api/mouse/moveabs":
+                    {
+                        bool ok = false;
+                        if (query.TryGetValue("nx", out var nxStr) && query.TryGetValue("ny", out var nyStr)
+                            && double.TryParse(nxStr, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out var nx)
+                            && double.TryParse(nyStr, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out var ny))
+                        {
+                            ok = _mouse.MoveToNormalized(nx, ny);
+                        }
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
+                        break;
+                    }
+                    case "/api/pcscreen/frame":
+                    {
+                        int maxW = QueryInt(query, "w", 1100);
+                        int q = QueryInt(query, "q", 60);
+                        var (jpeg, pw, ph) = _pcscreen.Capture(Math.Clamp(maxW, 320, 1920), Math.Clamp(q, 30, 90));
+                        if (jpeg == null || jpeg.Length == 0)
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no frame" }, JsonOpts);
+                            status = 404;
+                            break;
+                        }
+                        var (_, _, vw, vh) = _pcscreen.Metrics();
+                        await WriteResponseAsync(stream, 200, "image/jpeg", jpeg,
+                            "X-PcScreen-Width: " + pw + "\r\nX-PcScreen-Height: " + ph
+                            + "\r\nX-PcScreen-Screen: " + vw + "x" + vh, !closeRequested);
+                        responseSent = true;
+                        break;
+                    }
                     case "/api/amd/launch":
                     {
                         bool launched = _amd.Launch();
@@ -473,6 +509,60 @@ internal sealed class HttpServer : IDisposable
                         }, JsonOpts);
                         break;
                     }
+                    case "/api/wallpaper/list":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_wallpaper.List(), JsonOpts);
+                        break;
+                    case "/api/wallpaper/status":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_wallpaper.Status(), JsonOpts);
+                        break;
+                    case "/api/wallpaper/thumb":
+                    {
+                        query.TryGetValue("name", out var thumbName);
+                        byte[]? thumb = _wallpaper.GetThumb(thumbName ?? "");
+                        if (thumb == null || thumb.Length == 0)
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no thumb" }, JsonOpts);
+                            status = 404;
+                            break;
+                        }
+                        await WriteResponseAsync(stream, 200, "image/jpeg", thumb, null, !closeRequested);
+                        responseSent = true;
+                        break;
+                    }
+                    case "/api/wallpaper/set":
+                    {
+                        query.TryGetValue("name", out var wallName);
+                        var (wallOk, wallErr) = _wallpaper.SetStatic(wallName ?? "", QueryInt(query, "fit", 4));
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = wallOk, error = wallErr }, JsonOpts);
+                        break;
+                    }
+                    case "/api/wallpaper/live":
+                    {
+                        query.TryGetValue("name", out var liveName);
+                        bool wallMute = !query.TryGetValue("mute", out var wallMuteStr)
+                            || wallMuteStr == "1"
+                            || wallMuteStr.Equals("true", StringComparison.OrdinalIgnoreCase);
+                        var (liveOk, liveErr) = _wallpaper.SetLive(liveName ?? "", QueryInt(query, "fit", 4), wallMute);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = liveOk, error = liveErr }, JsonOpts);
+                        break;
+                    }
+                    case "/api/wallpaper/stop":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_wallpaper.StopLive(), JsonOpts);
+                        break;
+                    case "/api/wallpaper/upload":
+                    {
+                        query.TryGetValue("name", out var upName);
+                        var (upOk, upErr) = _wallpaper.Upload(upName, requestBody);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = upOk, error = upErr }, JsonOpts);
+                        break;
+                    }
+                    case "/api/wallpaper/delete":
+                    {
+                        query.TryGetValue("name", out var delName);
+                        var (delOk, delErr) = _wallpaper.Delete(delName ?? "");
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = delOk, error = delErr }, JsonOpts);
+                        break;
+                    }
                     default:
                         status = 404;
                         body = JsonSerializer.SerializeToUtf8Bytes(new { error = "not found" }, JsonOpts);
@@ -530,7 +620,7 @@ internal sealed class HttpServer : IDisposable
             }
         }
         if (contentLength < 0) contentLength = 0;
-        if (contentLength > 8_000_000) return null;
+        if (contentLength > 150_000_000) return null;
 
         int bodyStart = headerEnd + 4;
         int have = all.Length - bodyStart;

@@ -40,11 +40,11 @@ public class MainActivity extends Activity {
     private static final int GREEN = 0xFF3DDC97;
     private static final int RED = 0xFFFF6B6B;
 
-    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки", "Питание"};
-    private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Подключение к ПК", "Выключить, сон, блокировка"};
-    private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFF0D9488, 0xFFEA580C};
+    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки", "Питание", "Обои"};
+    private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Подключение к ПК", "Выключить, сон, блокировка", "Обычные и живые"};
+    private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFF0D9488, 0xFFEA580C, 0xFF0E7490};
     private static final int[] TILE_ICONS = {R.drawable.ic_sound, R.drawable.ic_mic, R.drawable.ic_amd,
-            R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_settings, R.drawable.ic_power};
+            R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_settings, R.drawable.ic_power, R.drawable.ic_wallpaper};
     private static final int HOME_TAB = -1;
     private static final int REQUEST_SCREEN = 4242;
 

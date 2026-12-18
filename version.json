@@ -1,6 +1,6 @@
 {
-  "versionCode": 38,
-  "versionName": "1.37",
+  "versionCode": 39,
+  "versionName": "1.38",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Новая плитка «Питание»: выключение, перезагрузка, спящий режим, гибернация, блокировка и выход из аккаунта Windows — с подтверждением."
+  "notes": "Исправлены иконки «Тачпад» и «Система» на стартовом экране — больше не белые квадраты."
 }
