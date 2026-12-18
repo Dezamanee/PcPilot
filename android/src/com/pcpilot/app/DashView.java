@@ -73,6 +73,12 @@ public class DashView extends View {
     private String weatherText = "—", weatherDesc = "Погода";
     private boolean shutdownScheduled;
     private int shutdownRemaining = 0;
+    private boolean mediaAvailable;
+    private String mediaStatus = "none";
+    private String mediaTitle = "";
+    private String mediaArtist = "";
+    private long mediaPosMs = 0;
+    private long mediaDurMs = 0;
     private int turnOffMinutes = 60;
     private final List<Float> fpsPoints = new ArrayList<>();
 
@@ -127,6 +133,17 @@ public class DashView extends View {
 
     public void setMicMuted(boolean muted) {
         micMuted = muted;
+        invalidate();
+    }
+
+    public void setMediaState(boolean available, String status, String title, String artist,
+                              long posMs, long durMs) {
+        mediaAvailable = available;
+        mediaStatus = status == null ? "none" : status;
+        mediaTitle = title == null ? "" : title;
+        mediaArtist = artist == null ? "" : artist;
+        mediaPosMs = Math.max(0, posMs);
+        mediaDurMs = Math.max(0, durMs);
         invalidate();
     }
 
@@ -483,32 +500,50 @@ public class DashView extends View {
         }
         if (id.equals("media")) {
             iconMusic(canvas, x + 32 * d, y + 36 * d, 1.2f, TEXT);
-            txtFit(canvas, "Плеер", px + 54 * d, y + 28 * d, 14, 10, w - 54 * d - 14 * d, TEXT, true);
-            txtFit(canvas, "медиа-клавиши ПК", px + 54 * d, y + 46 * d, 10, 8, w - 54 * d - 14 * d, MUTED, false);
-            float by = bottom - 40 * d;
+            String line1 = mediaTitle.isEmpty() ? "Плеер" : mediaTitle;
+            String line2 = mediaTitle.isEmpty()
+                    ? "медиа-клавиши ПК"
+                    : (mediaArtist.isEmpty() ? "сейчас играет" : mediaArtist);
+            txtFit(canvas, line1, px + 54 * d, y + 28 * d, 14, 9, w - 54 * d - 14 * d, TEXT, true);
+            txtFit(canvas, line2, px + 54 * d, y + 46 * d, 10, 8, w - 54 * d - 14 * d, MUTED, false);
+            if (mediaDurMs > 0) {
+                float ptx0 = px + 54 * d;
+                float ptx1 = x + w - 14 * d;
+                float pty = y + 60 * d;
+                strokeStyle(3, 0x33FFFFFF);
+                canvas.drawLine(ptx0, pty, ptx1, pty, p);
+                float frac = Math.max(0f, Math.min(1f, (float) mediaPosMs / (float) mediaDurMs));
+                if (frac > 0.01f) {
+                    strokeStyle(3, ACCENT);
+                    canvas.drawLine(ptx0, pty, ptx0 + (ptx1 - ptx0) * frac, pty, p);
+                }
+            }
+            float by = bottom - 36 * d;
             float b1 = cx - 96 * d;
             float b2 = cx - 32 * d;
             float b3 = cx + 32 * d;
             float b4 = cx + 96 * d;
+            boolean playing = "playing".equals(mediaStatus);
             // назад
             fillStyle(0xFF2A3038);
-            canvas.drawCircle(b1, by, 19 * d, p);
-            iconPrev(canvas, b1, by, 0.75f, TEXT);
+            canvas.drawCircle(b1, by, 18 * d, p);
+            iconPrev(canvas, b1, by, 0.72f, TEXT);
             // пауза/продолжить
-            fillStyle(0xFF4B525C);
-            canvas.drawRoundRect(b2 - 28 * d, by - 19 * d, b2 + 28 * d, by + 19 * d,
-                    19 * d, 19 * d, p);
-            iconPlay(canvas, b2, by, 0.9f, TEXT);
+            fillStyle(playing ? ACCENT : 0xFF4B525C);
+            canvas.drawRoundRect(b2 - 27 * d, by - 18 * d, b2 + 27 * d, by + 18 * d,
+                    18 * d, 18 * d, p);
+            if (playing) iconPause(canvas, b2, by, 0.9f, 0xFF171B22);
+            else iconPlay(canvas, b2, by, 0.9f, TEXT);
             // стоп
             fillStyle(0xFF2A3038);
-            canvas.drawCircle(b3, by, 19 * d, p);
+            canvas.drawCircle(b3, by, 18 * d, p);
             fillStyle(TEXT);
-            canvas.drawRoundRect(b3 - 5.5f * d, by - 5.5f * d, b3 + 5.5f * d, by + 5.5f * d,
-                    1.5f * d, 1.5f * d, p);
+            canvas.drawRoundRect(b3 - 5.2f * d, by - 5.2f * d, b3 + 5.2f * d, by + 5.2f * d,
+                    1.4f * d, 1.4f * d, p);
             // следующий трек
             fillStyle(0xFF2A3038);
-            canvas.drawCircle(b4, by, 19 * d, p);
-            iconNext(canvas, b4, by, 0.75f, TEXT);
+            canvas.drawCircle(b4, by, 18 * d, p);
+            iconNext(canvas, b4, by, 0.72f, TEXT);
             return;
         }
         if (id.equals("clock")) {
@@ -678,6 +713,14 @@ public class DashView extends View {
         path.lineTo(cx + 9 * d * s, cy);
         path.close();
         canvas.drawPath(path, p);
+    }
+
+    private void iconPause(Canvas canvas, float cx, float cy, float s, int color) {
+        fillStyle(color);
+        canvas.drawRoundRect(cx - 6.5f * d * s, cy - 8 * d * s, cx - 1.5f * d * s, cy + 8 * d * s,
+                1.2f * d * s, 1.2f * d * s, p);
+        canvas.drawRoundRect(cx + 1.5f * d * s, cy - 8 * d * s, cx + 6.5f * d * s, cy + 8 * d * s,
+                1.2f * d * s, 1.2f * d * s, p);
     }
 
     private void iconPrev(Canvas canvas, float cx, float cy, float s, int color) {

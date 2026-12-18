@@ -434,6 +434,9 @@ internal sealed class HttpServer : IDisposable
                         body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
                         break;
                     }
+                    case "/api/media/status":
+                        body = JsonSerializer.SerializeToUtf8Bytes(await _dash.MediaStatusObjectAsync(), JsonOpts);
+                        break;
                     case "/api/screenshot":
                     {
                         query.TryGetValue("mode", out var shotMode);

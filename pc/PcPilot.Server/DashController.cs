@@ -70,6 +70,7 @@ internal sealed class DashController
     private readonly ObsController _obs;
     private readonly AudioController _audio;
     private readonly FpsController _fps;
+    private readonly MediaController _media = new();
     private System.Threading.Timer? _shutdownTimer;
     private DateTime? _shutdownAtUtc;
     private readonly string _clipboardFile;
@@ -483,6 +484,7 @@ internal sealed class DashController
         var obs = _obs.GetState();
         var fps = _fps.GetSnapshot();
         var weatherObj = await weather.GetAsync(lat, lon);
+        MediaPlaybackState media = await _media.GetAsync();
 
         return new
         {
@@ -528,8 +530,33 @@ internal sealed class DashController
                 scene = obs.Scene,
                 scenes = obs.Scenes
             },
+            media = new
+            {
+                available = media.Available,
+                status = media.Status,
+                title = media.Title,
+                artist = media.Artist,
+                source = media.Source,
+                positionMs = media.PositionMs,
+                durationMs = media.DurationMs
+            },
             weather = weatherObj,
             shutdown = ShutdownInfo()
+        };
+    }
+
+    public async Task<object> MediaStatusObjectAsync()
+    {
+        MediaPlaybackState m = await _media.GetAsync();
+        return new
+        {
+            available = m.Available,
+            status = m.Status,
+            title = m.Title,
+            artist = m.Artist,
+            source = m.Source,
+            positionMs = m.PositionMs,
+            durationMs = m.DurationMs
         };
     }
 }

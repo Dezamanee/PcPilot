@@ -1371,6 +1371,7 @@ public class MainActivity extends Activity {
         org.json.JSONObject obs = o.optJSONObject("obs");
         org.json.JSONObject weather = o.optJSONObject("weather");
         org.json.JSONObject shutdown = o.optJSONObject("shutdown");
+        org.json.JSONObject media = o.optJSONObject("media");
 
         if (gpu != null) {
             gpuPct = gpu.optInt("load", 0);
@@ -1414,6 +1415,11 @@ public class MainActivity extends Activity {
             double t = weather.optDouble("temp", Double.NaN);
             weatherText = Double.isNaN(t) ? "—" : (Math.round(t) + "°");
             weatherDesc = weather.optString("desc", "");
+        }
+        if (media != null) {
+            dashView.setMediaState(media.optBoolean("available", false), media.optString("status", "none"),
+                    media.optString("title", ""), media.optString("artist", ""),
+                    media.optLong("positionMs", 0), media.optLong("durationMs", 0));
         }
         boolean sched = false;
         int remain = 0;
