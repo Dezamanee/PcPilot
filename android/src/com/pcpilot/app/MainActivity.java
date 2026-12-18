@@ -40,12 +40,16 @@ public class MainActivity extends Activity {
     private static final int GREEN = 0xFF3DDC97;
     private static final int RED = 0xFFFF6B6B;
 
-    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки", "Питание", "Обои"};
-    private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Подключение к ПК", "Выключить, сон, блокировка", "Обычные и живые"};
-    private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFF0D9488, 0xFFEA580C, 0xFF0E7490};
+    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Питание", "Обои"};
+    private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Выключить, сон, блокировка", "Обычные и живые"};
+    private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFFEA580C, 0xFF0E7490};
     private static final int[] TILE_ICONS = {R.drawable.ic_sound, R.drawable.ic_mic, R.drawable.ic_amd,
-            R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_settings, R.drawable.ic_power, R.drawable.ic_wallpaper};
+            R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_power, R.drawable.ic_wallpaper};
     private static final int HOME_TAB = -1;
+    private static final int TAB_SETTINGS = 8;
+    private static final int TAB_HELP = 9;
+    private static final int TAB_PROFILE = 10;
+    private static final int TAB_UPDATES = 11;
     private static final int REQUEST_SCREEN = 4242;
     private static final int REQUEST_WALLPAPER = 4243;
 
@@ -53,6 +57,10 @@ public class MainActivity extends Activity {
     private FrameLayout content;
     private TextView statusPill;
     private TextView backBtn;
+    private View drawerScrim;
+    private LinearLayout drawerPanel;
+    private boolean drawerOpen = false;
+    private int drawerWidthPx = 0;
     private int tab = HOME_TAB;
 
     private String host;
@@ -230,7 +238,29 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(content);
 
-        setContentView(root);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setBackgroundColor(BG);
+        wrap.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        drawerScrim = new View(this);
+        drawerScrim.setBackgroundColor(0x99000000);
+        drawerScrim.setVisibility(View.GONE);
+        drawerScrim.setOnClickListener(v -> closeDrawer());
+        wrap.addView(drawerScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        drawerWidthPx = Math.max(dp(220), Math.min(Math.round(screenW * 0.52f), dp(360)));
+        drawerPanel = buildDrawer();
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                drawerWidthPx, ViewGroup.LayoutParams.MATCH_PARENT);
+        drawerPanel.setLayoutParams(dlp);
+        drawerPanel.setTranslationX(-drawerWidthPx);
+        drawerPanel.setVisibility(View.GONE);
+        wrap.addView(drawerPanel);
+
+        setContentView(wrap);
 
         selectTab(HOME_TAB);
         if (!host.isEmpty()) ping();
@@ -239,10 +269,113 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (tab != HOME_TAB) {
+        if (drawerOpen) {
+            closeDrawer();
+        } else if (tab != HOME_TAB) {
             selectTab(HOME_TAB);
         } else {
             super.onBackPressed();
+        }
+    }
+
+    private LinearLayout buildDrawer() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(round(CARD, 0, 0));
+        panel.setPadding(dp(16), dp(22), dp(14), dp(16));
+        panel.setElevation(dp(12));
+
+        TextView logo = tileLabel("PcPilot", 22, TEXT, true);
+        panel.addView(logo);
+        panel.addView(tileLabel("пульт компьютера", 12, MUTED, false));
+
+        TextView sep = new TextView(this);
+        panel.addView(sep, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        sep.setBackgroundColor(STROKE);
+        LinearLayout.LayoutParams sepLp = (LinearLayout.LayoutParams) sep.getLayoutParams();
+        sepLp.topMargin = dp(16);
+        sepLp.bottomMargin = dp(10);
+        sep.setLayoutParams(sepLp);
+
+        panel.addView(drawerItem("Справка", "Как подключить и что умеет", 0xFF2563EB,
+                () -> selectTab(TAB_HELP)));
+        panel.addView(drawerItem("Настройки", "Адрес ПК, порт и токен", 0xFF0D9488,
+                () -> selectTab(TAB_SETTINGS)));
+        panel.addView(drawerItem("Профиль", "Сведения о подключении", 0xFF7C3AED,
+                () -> selectTab(TAB_PROFILE)));
+        panel.addView(drawerItem("Обновления", "Версия и установка новой", 0xFFEA580C,
+                () -> selectTab(TAB_UPDATES)));
+
+        View spacer = new View(this);
+        panel.addView(spacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView close = tileLabel("Закрыть", 14, ACCENT, true);
+        close.setPadding(dp(6), dp(12), dp(6), dp(6));
+        close.setOnClickListener(v -> closeDrawer());
+        panel.addView(close);
+
+        return panel;
+    }
+
+    private View drawerItem(String title, String sub, int color, final Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackground(round(FIELD, 16, STROKE));
+        row.setPadding(dp(14), dp(12), dp(12), dp(12));
+        row.setClickable(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        row.setLayoutParams(lp);
+
+        LinearLayout top = rowBox();
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        View dot = new View(this);
+        dot.setBackground(round(color, 6, 0));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(12), dp(12));
+        dotLp.rightMargin = dp(10);
+        top.addView(dot, dotLp);
+        top.addView(tileLabel(title, 17, TEXT, true));
+        row.addView(top);
+        row.addView(tileLabel(sub, 11, MUTED, false));
+
+        row.setOnClickListener(v -> {
+            closeDrawer();
+            if (onClick != null) onClick.run();
+        });
+        pressFeedback(row);
+        return row;
+    }
+
+    private void openDrawer() {
+        if (drawerOpen || drawerPanel == null) return;
+        drawerOpen = true;
+        drawerPanel.setVisibility(View.VISIBLE);
+        drawerPanel.setTranslationX(-drawerWidthPx);
+        drawerPanel.animate().translationX(0f).setDuration(260)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+        if (drawerScrim != null) {
+            drawerScrim.setVisibility(View.VISIBLE);
+            drawerScrim.setAlpha(0f);
+            drawerScrim.animate().alpha(1f).setDuration(260).start();
+        }
+    }
+
+    private void closeDrawer() {
+        if (!drawerOpen || drawerPanel == null) return;
+        drawerOpen = false;
+        drawerPanel.animate().translationX(-drawerWidthPx).setDuration(220)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.4f))
+                .withEndAction(() -> {
+                    if (!drawerOpen && drawerPanel != null) drawerPanel.setVisibility(View.GONE);
+                }).start();
+        if (drawerScrim != null) {
+            drawerScrim.animate().alpha(0f).setDuration(200)
+                    .withEndAction(() -> {
+                        if (!drawerOpen && drawerScrim != null) drawerScrim.setVisibility(View.GONE);
+                    }).start();
         }
     }
 
@@ -250,7 +383,15 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(20), dp(18), dp(20), dp(10));
+        header.setPadding(dp(16), dp(18), dp(20), dp(10));
+
+        TextView menuBtn = new TextView(this);
+        menuBtn.setText("☰");
+        menuBtn.setTextSize(22);
+        menuBtn.setTextColor(TEXT);
+        menuBtn.setPadding(dp(4), dp(2), dp(14), dp(6));
+        menuBtn.setOnClickListener(v -> openDrawer());
+        header.addView(menuBtn);
 
         backBtn = new TextView(this);
         backBtn.setText("‹ Назад");
@@ -432,9 +573,12 @@ public class MainActivity extends Activity {
                 : index == 3 ? screenTab()
                 : index == 4 ? touchpadTab()
                 : index == 5 ? systemTab()
-                : index == 6 ? settingsTab()
-                : index == 7 ? powerTab()
-                : wallpaperTab());
+                : index == 6 ? powerTab()
+                : index == 7 ? wallpaperTab()
+                : index == TAB_SETTINGS ? settingsTab()
+                : index == TAB_HELP ? helpTab()
+                : index == TAB_PROFILE ? profileTab()
+                : updatesTab());
         if (animate) animateTabIn(index);
         if (index == 2) {
             amdLastSettingsAt = 0;
@@ -451,7 +595,7 @@ public class MainActivity extends Activity {
             pingHandler.removeCallbacks(sysLoop);
             pingHandler.postDelayed(sysLoop, 1000);
         }
-        if (index == 8) {
+        if (index == 7) {
             if (connected) fetchWallpaper();
         }
     }
@@ -2404,9 +2548,118 @@ public class MainActivity extends Activity {
             ping();
         });
 
+        box.addView(noteText("Подключение к ПК, обновления и справка — в меню ☰ слева сверху."), gap(box));
+
+        return wrapScroll(box);
+    }
+
+    // ---------- вкладка Справка ----------
+    private View helpTab() {
+        LinearLayout box = column();
+
+        LinearLayout intro = makeCard();
+        intro.addView(titleText("Справка"));
+        intro.addView(bodyText("PcPilot — пульт для компьютера с телефона: громкость и микрофон, "
+                + "датчики и настройки AMD, трансляция экрана в OBS, тачпад, система, питание и обои."));
+        box.addView(intro);
+
+        LinearLayout c1 = makeCard();
+        c1.addView(titleText("Как подключиться"));
+        c1.addView(bodyText("1. На ПК запущен PcPilot Server (значок в трее у часов).\n"
+                + "2. Телефон и ПК должны быть в одной Wi-Fi сети, либо в одном Tailscale/VPN.\n"
+                + "3. Откройте меню ☰ → «Настройки», впишите IP-адрес ПК и порт (обычно 8081) "
+                + "или нажмите «Найти ПК в сети» и сохраните.\n"
+                + "4. Для доступа из мобильной сети укажите токен доступа."));
+        box.addView(c1, gap(c1));
+
+        LinearLayout c2 = makeCard();
+        c2.addView(titleText("Разделы"));
+        c2.addView(bodyText("• Звук — громкость ПК, заглушить звук.\n"
+                + "• Микрофон — уровень и выключение микрофона.\n"
+                + "• AMD — температура, частота, графики, настройки и запуск Radeon Software.\n"
+                + "• Экран — показ экрана телефона на ПК и в OBS Virtual Camera.\n"
+                + "• Тачпад — управление курсором ПК как ноутбучным тачпадом.\n"
+                + "• Система — ЦП, ОЗУ, GPU, диск, сеть и список процессов.\n"
+                + "• Питание — выключить, перезагрузить, сон, гибернация, блокировка, выход.\n"
+                + "• Обои — установить картинку или живые обои, загрузить файл с телефона."));
+        box.addView(c2, gap(c2));
+
+        LinearLayout c3 = makeCard();
+        c3.addView(titleText("Советы"));
+        c3.addView(bodyText("• Если связь пропадает, отключите оптимизацию батареи для Tailscale "
+                + "и выберите для него «Постоянно включённый VPN».\n"
+                + "• Приложение обновляется через меню ☰ → «Обновления».\n"
+                + "• Настройки подключения — меню ☰ → «Настройки»."));
+        box.addView(c3, gap(c3));
+
+        return wrapScroll(box);
+    }
+
+    // ---------- вкладка Профиль ----------
+    private View profileTab() {
+        LinearLayout box = column();
+
+        LinearLayout head = makeCard();
+        head.addView(titleText("Профиль"));
+        head.addView(bodyText(connectionLine()));
+        box.addView(head);
+
+        LinearLayout info = makeCard();
+        info.addView(titleText("Сведения"));
+        info.addView(profileRow("Компьютер", pcName.isEmpty() ? "не определён" : pcName));
+        info.addView(profileRow("Адрес ПК", host.isEmpty() ? "не задан" : host));
+        info.addView(profileRow("Порт", String.valueOf(port)));
+        info.addView(profileRow("Токен", token.isEmpty() ? "не задан" : "задан"));
+        info.addView(profileRow("Приложение", Updater.installedVersionName(this)
+                + " (" + Updater.installedVersionCode(this) + ")"));
+        String model = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
+        info.addView(profileRow("Телефон", model.trim()));
+
+        Button connBtn = new Button(this);
+        connBtn.setAllCaps(false);
+        connBtn.setText(paused ? "Подключиться" : "Отключиться от ПК");
+        connBtn.setTextColor(paused ? 0xFF062026 : TEXT);
+        connBtn.setTextSize(15);
+        connBtn.setBackground(round(paused ? ACCENT : 0xFF3A2430, 14, STROKE));
+        LinearLayout.LayoutParams connLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        connLp.topMargin = dp(14);
+        connBtn.setOnClickListener(v -> {
+            if (paused) reconnect();
+            else disconnectNow();
+            selectTab(TAB_PROFILE);
+        });
+        info.addView(connBtn, connLp);
+        box.addView(info, gap(info));
+
+        return wrapScroll(box);
+    }
+
+    private View profileRow(String label, String value) {
+        LinearLayout row = rowBox();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        row.setLayoutParams(lp);
+        TextView l = tileLabel(label, 13, MUTED, false);
+        l.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(l);
+        TextView v = tileLabel(value, 14, TEXT, true);
+        v.setGravity(Gravity.END);
+        row.addView(v);
+        return row;
+    }
+
+    // ---------- вкладка Обновления ----------
+    private View updatesTab() {
+        LinearLayout box = column();
+
         LinearLayout upd = makeCard();
         upd.addView(titleText("Обновления"));
-        upd.addView(bodyText("Установлена версия " + Updater.installedVersionName(this)));
+        upd.addView(bodyText("Установлена версия " + Updater.installedVersionName(this)
+                + " (" + Updater.installedVersionCode(this) + ")"));
         final TextView updMsg = bodyText(updateMessage);
         updateStatusView = updMsg;
         upd.addView(updMsg);
@@ -2430,9 +2683,10 @@ public class MainActivity extends Activity {
             }
         });
         upd.addView(check, clp);
-        box.addView(upd, gap(upd));
+        box.addView(upd);
 
-        box.addView(noteText("Сервер на ПК будет работать в фоне, без окна: запустится при входе в Windows и свернётся в трей."), gap(box));
+        box.addView(noteText("Приложение обновляется прямо с телефона. Сервер на ПК работает в фоне, "
+                + "без окна: запускается при входе в Windows и сворачивается в трей."), gap(box));
 
         return wrapScroll(box);
     }
@@ -2477,7 +2731,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSettings() {
-        if (tab == 6) {
+        if (tab == TAB_UPDATES) {
             refreshUpdateViews();
         }
     }
@@ -3140,14 +3394,14 @@ public class MainActivity extends Activity {
         connected = false;
         setPill("отключено", MUTED);
         sendDisconnect();
-        if (tab == 6) selectTab(6);
+        if (tab == TAB_SETTINGS || tab == TAB_PROFILE) selectTab(tab);
         else if (pcStatusView != null) pcStatusView.setText(connectionLine());
     }
 
     private void reconnect() {
         paused = false;
         setPill("подключение…", MUTED);
-        if (tab == 6) selectTab(6);
+        if (tab == TAB_SETTINGS || tab == TAB_PROFILE) selectTab(tab);
         ping();
     }
 

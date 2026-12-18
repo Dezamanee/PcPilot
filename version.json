@@ -1,6 +1,6 @@
 {
-  "versionCode": 40,
-  "versionName": "1.39",
+  "versionCode": 41,
+  "versionName": "1.40",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Вкладка «Обои» открывает свой раздел: список обоев с превью, установка на рабочий стол, живые обои, загрузка с телефона и удаление."
+  "notes": "Вместо плитки «Настройки» — выдвижное меню слева (кнопка ☰): Справка, Настройки, Профиль и Обновления."
 }
