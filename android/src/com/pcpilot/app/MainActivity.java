@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private static final int GREEN = 0xFF3DDC97;
     private static final int RED = 0xFFFF6B6B;
 
-    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Настройки"};
+    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки"};
     private static final int REQUEST_SCREEN = 4242;
 
     private SharedPreferences prefs;
@@ -154,6 +154,15 @@ public class MainActivity extends Activity {
     private TextView pcStatusView;
     private TextView updateStatusView;
     private Button updateButton;
+    private boolean sysRequestRunning = false;
+    private TextView sysCpuView;
+    private TextView sysRamView;
+    private TextView sysGpuView;
+    private TextView sysDiskView;
+    private TextView sysNetView;
+    private TextView sysDetailView;
+    private LinearLayout processListBox;
+    private String processListSig = "";
     private final android.os.Handler pingHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pingLoop = new Runnable() {
@@ -239,7 +248,7 @@ public class MainActivity extends Activity {
             final int index = i;
             TextView item = new TextView(this);
             item.setText(TABS[i]);
-            item.setTextSize(11);
+            item.setTextSize(10);
             item.setSingleLine(true);
             item.setGravity(Gravity.CENTER);
             item.setPadding(0, dp(12), 0, dp(12));
@@ -264,6 +273,15 @@ public class MainActivity extends Activity {
         pcStatusView = null;
         updateStatusView = null;
         updateButton = null;
+        sysCpuView = null;
+        sysRamView = null;
+        sysGpuView = null;
+        sysDiskView = null;
+        sysNetView = null;
+        sysDetailView = null;
+        processListBox = null;
+        processListSig = "";
+        sysRequestRunning = false;
         volSeek = null;
         volPct = null;
         micSeek = null;
@@ -300,12 +318,14 @@ public class MainActivity extends Activity {
                 : tab == 2 ? amdTab()
                 : tab == 3 ? screenTab()
                 : tab == 4 ? touchpadTab()
+                : tab == 5 ? systemTab()
                 : settingsTab());
         if (index == 2 && connected) fetchAmd();
         if (index == 3) {
             refreshScreenUi();
             pingHandler.post(screenUiLoop);
         }
+        if (index == 5 && connected) fetchSystem();
     }
 
     // ---------- плитки (в духе Windows Phone) ----------
@@ -837,6 +857,237 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    // ---------- вкладка Система ----------
+    private TextView addSysTile(LinearLayout row, String name, String unit, int bg, boolean first, int valueSize) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setPadding(dp(10), dp(12), dp(10), dp(12));
+        t.setBackground(round(bg, 24, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(110), 1f);
+        if (!first) lp.leftMargin = dp(10);
+        t.setLayoutParams(lp);
+        t.addView(tileLabel(name, 11, 0xDDFFFFFF, false));
+        TextView val = tileLabel("—", valueSize, 0xFFFFFFFF, true);
+        val.setSingleLine(true);
+        t.addView(val);
+        t.addView(tileLabel(unit, 10, 0xCCFFFFFF, false));
+        if ("ЦП".equals(name)) sysCpuView = val;
+        else if ("Память".equals(name)) sysRamView = val;
+        else if ("GPU".equals(name)) sysGpuView = val;
+        else if ("Диск".equals(name)) sysDiskView = val;
+        else if ("Сеть".equals(name)) sysNetView = val;
+        row.addView(t);
+        return val;
+    }
+
+    private View systemTab() {
+        LinearLayout box = column();
+
+        LinearLayout row1 = rowBox();
+        addSysTile(row1, "ЦП", "% загрузки", 0xFF2563EB, true, 24);
+        addSysTile(row1, "Память", "ОЗУ", 0xFF9333EA, false, 24);
+        addSysTile(row1, "GPU", "загрузка", 0xFF0891B2, false, 24);
+        box.addView(row1);
+
+        LinearLayout row2 = rowBox();
+        addSysTile(row2, "Диск", "занято", 0xFFD97706, true, 22);
+        addSysTile(row2, "Сеть", "↓ / ↑ КБ/с", 0xFF0D9488, false, 16);
+        box.addView(row2, gap(row2));
+
+        TextView detail = bodyText("Загрузка данных о системе…");
+        sysDetailView = detail;
+        box.addView(detail, gap(detail));
+
+        LinearLayout card = makeCard();
+        card.addView(titleText("Процессы ПК"));
+        card.addView(bodyText("Топ процессов по памяти. Нажмите «Завершить», чтобы закрыть процесс на ПК."));
+        processListBox = new LinearLayout(this);
+        processListBox.setOrientation(LinearLayout.VERTICAL);
+        card.addView(processListBox);
+        box.addView(card, gap(card));
+        return wrapScroll(box);
+    }
+
+    private void fetchSystem() {
+        if (host.isEmpty() || paused || !connected || sysRequestRunning) return;
+        sysRequestRunning = true;
+        final String h = host;
+        final int p = port;
+        new Thread(() -> {
+            String data = null;
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/system");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(4000);
+                if (conn.getResponseCode() == 200) {
+                    java.io.InputStream in = conn.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[4096];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    data = new String(bo.toByteArray(), "UTF-8");
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+            final String body = data;
+            runOnUiThread(() -> {
+                sysRequestRunning = false;
+                if (body == null || paused) return;
+                try {
+                    applySystemJson(new org.json.JSONObject(body));
+                } catch (Exception ignored) {
+                }
+            });
+        }).start();
+    }
+
+    private void applySystemJson(org.json.JSONObject o) {
+        if (paused) return;
+        org.json.JSONObject m = o.optJSONObject("metrics");
+        if (m == null) m = o;
+        int cpu = m.optInt("cpuPercent", 0);
+        int ram = m.optInt("ramPercent", 0);
+        long ramUsed = m.optLong("ramUsedMb", 0);
+        long ramTotal = m.optLong("ramTotalMb", 0);
+        int gpu = m.optInt("gpuPercent", 0);
+        int disk = m.optInt("diskPercent", 0);
+        long diskFree = m.optLong("diskFreeGb", 0);
+        long diskTotal = m.optLong("diskTotalGb", 0);
+        long down = m.optLong("netDownKBps", 0);
+        long up = m.optLong("netUpKBps", 0);
+
+        if (sysCpuView != null) sysCpuView.setText(cpu + "%");
+        if (sysRamView != null) sysRamView.setText(ram + "%");
+        if (sysGpuView != null) sysGpuView.setText(gpu + "%");
+        if (sysDiskView != null) sysDiskView.setText(disk + "%");
+        if (sysNetView != null) sysNetView.setText("↓" + down + " ↑" + up);
+        if (sysDetailView != null) {
+            sysDetailView.setText("ОЗУ: " + ramUsed + " / " + ramTotal + " МБ  ·  Диск: свободно "
+                    + diskFree + " из " + diskTotal + " ГБ");
+        }
+
+        org.json.JSONArray procs = o.optJSONArray("processes");
+        if (procs != null && processListBox != null) {
+            java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
+            StringBuilder sig = new StringBuilder();
+            for (int i = 0; i < procs.length(); i++) {
+                org.json.JSONObject p = procs.optJSONObject(i);
+                if (p == null) continue;
+                list.add(p);
+                sig.append(p.optInt("pid", 0)).append(':')
+                        .append(p.optLong("memMb", 0)).append(':')
+                        .append(p.optInt("cpuPercent", 0)).append(';');
+            }
+            String signature = sig.toString();
+            if (!signature.equals(processListSig)) {
+                processListSig = signature;
+                rebuildProcessList(list);
+            }
+        }
+    }
+
+    private void rebuildProcessList(java.util.List<org.json.JSONObject> list) {
+        if (processListBox == null) return;
+        processListBox.removeAllViews();
+        if (list.isEmpty()) {
+            processListBox.addView(bodyText("Процессы не найдены"));
+            return;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            org.json.JSONObject p = list.get(i);
+            final int pid = p.optInt("pid", 0);
+            final String name = p.optString("name", "?");
+            long mem = p.optLong("memMb", 0);
+            int cpu = p.optInt("cpuPercent", 0);
+            boolean prot = p.optBoolean("protected", false);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(10);
+            row.setLayoutParams(rlp);
+
+            LinearLayout left = new LinearLayout(this);
+            left.setOrientation(LinearLayout.VERTICAL);
+            left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView nm = tileLabel(name, 15, TEXT, true);
+            nm.setSingleLine(true);
+            left.addView(nm);
+            left.addView(tileLabel("PID " + pid + " · " + mem + " МБ · ЦП " + cpu + "%", 11, MUTED, false));
+            row.addView(left);
+
+            Button kill = new Button(this);
+            kill.setAllCaps(false);
+            kill.setTextSize(12);
+            kill.setText(prot ? "Системный" : "Завершить");
+            kill.setTextColor(prot ? FAINT : RED);
+            kill.setBackground(round(FIELD, 12, STROKE));
+            kill.setEnabled(!prot);
+            kill.setLayoutParams(new LinearLayout.LayoutParams(dp(104), dp(42)));
+            if (!prot) {
+                kill.setOnClickListener(v -> confirmKillProcess(pid, name));
+            }
+            row.addView(kill);
+            processListBox.addView(row);
+        }
+    }
+
+    private void confirmKillProcess(final int pid, final String name) {
+        new AlertDialog.Builder(this)
+                .setTitle("Завершить процесс?")
+                .setMessage(name + " (PID " + pid + ") будет закрыт на ПК.")
+                .setPositiveButton("Завершить", (d, w) -> sendKillProcess(pid, name))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void sendKillProcess(final int pid, final String name) {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused) return;
+        new Thread(() -> {
+            boolean ok = false;
+            String err = "";
+            try {
+                URL url = new URL("http://" + h + ":" + p + "/api/process/kill?pid=" + pid);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(5000);
+                int code = conn.getResponseCode();
+                java.io.InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                if (in != null) {
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[1024];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    org.json.JSONObject o = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
+                    ok = o.optBoolean("ok", false);
+                    err = o.optString("error", "");
+                }
+                conn.disconnect();
+            } catch (Exception e) {
+                err = "Нет связи с ПК";
+            }
+            final boolean fok = ok;
+            final String ferr = err;
+            runOnUiThread(() -> {
+                if (fok) {
+                    Toast.makeText(this, "Процесс " + name + " завершён", Toast.LENGTH_SHORT).show();
+                    fetchSystem();
+                } else {
+                    Toast.makeText(this, ferr.isEmpty() ? "Не удалось завершить процесс" : ferr,
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
+    }
+
     // ---------- вкладка Тачпад ----------
     private void sendMousePath(final String path) {
         final String h = host;
@@ -1128,7 +1379,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSettings() {
-        if (tab == 5) {
+        if (tab == 6) {
             refreshUpdateViews();
         }
     }
@@ -1290,6 +1541,7 @@ public class MainActivity extends Activity {
                 if (result) {
                     fetchAudio();
                     if (tab == 2) fetchAmd();
+                    if (tab == 5) fetchSystem();
                 }
             });
         }).start();
@@ -1665,14 +1917,14 @@ public class MainActivity extends Activity {
         connected = false;
         setPill("отключено", MUTED);
         sendDisconnect();
-        if (tab == 5) selectTab(5);
+        if (tab == 6) selectTab(6);
         else if (pcStatusView != null) pcStatusView.setText(connectionLine());
     }
 
     private void reconnect() {
         paused = false;
         setPill("подключение…", MUTED);
-        if (tab == 5) selectTab(5);
+        if (tab == 6) selectTab(6);
         ping();
     }
 

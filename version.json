@@ -1,6 +1,6 @@
 {
-  "versionCode": 22,
-  "versionName": "1.21",
+  "versionCode": 23,
+  "versionName": "1.22",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Убран сторож, который пересоздавал виртуальный дисплей и приводил к остановке трансляции системой; добавлен heartbeat для статичного экрана."
+  "notes": "Новая вкладка «Система»: загрузка ЦП, ОЗУ, GPU, диска и сети ПК, список процессов и завершение задач с телефона."
 }

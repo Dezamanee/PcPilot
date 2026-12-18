@@ -17,6 +17,7 @@ internal sealed class HttpServer : IDisposable
     private readonly PhonePresence _presence;
     private readonly AudioController _audio;
     private readonly AmdController _amd;
+    private readonly SystemController _system;
     private readonly MouseController _mouse;
     private readonly ScreenHub _screen;
     private readonly VirtualCamBridge _vcam;
@@ -44,12 +45,13 @@ internal sealed class HttpServer : IDisposable
     public int Port { get; }
 
     public HttpServer(int port, PhonePresence presence, AudioController audio, AmdController amd,
-        MouseController mouse, ScreenHub screen, VirtualCamBridge vcam)
+        SystemController system, MouseController mouse, ScreenHub screen, VirtualCamBridge vcam)
     {
         Port = port;
         _presence = presence;
         _audio = audio;
         _amd = amd;
+        _system = system;
         _mouse = mouse;
         _screen = screen;
         _vcam = vcam;
@@ -238,6 +240,16 @@ internal sealed class HttpServer : IDisposable
                                 error = "Нужны параметры key и value (целое число)"
                             }, JsonOpts);
                         }
+                        break;
+                    }
+                    case "/api/system":
+                        body = JsonSerializer.SerializeToUtf8Bytes(_system.GetSnapshot(), JsonOpts);
+                        break;
+                    case "/api/process/kill":
+                    {
+                        int killPid = QueryInt(query, "pid");
+                        var (killOk, killErr) = _system.KillProcess(killPid);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = killOk, error = killErr }, JsonOpts);
                         break;
                     }
                     case "/api/mouse/move":
