@@ -343,10 +343,12 @@ public class MainActivity extends Activity {
         t.addView(sub);
 
         t.setOnClickListener(v -> selectTab(index));
+        pressFeedback(t);
         return t;
     }
 
     private void selectTab(int index) {
+        boolean animate = tab != index;
         tab = index;
         if (backBtn != null) backBtn.setVisibility(index == HOME_TAB ? View.GONE : View.VISIBLE);
         pcStatusView = null;
@@ -416,6 +418,7 @@ public class MainActivity extends Activity {
                 : index == 4 ? touchpadTab()
                 : index == 5 ? systemTab()
                 : settingsTab());
+        if (animate) animateTabIn(index);
         if (index == 2) {
             amdLastSettingsAt = 0;
             if (connected) fetchAmd();
@@ -431,6 +434,47 @@ public class MainActivity extends Activity {
             pingHandler.removeCallbacks(sysLoop);
             pingHandler.postDelayed(sysLoop, 1000);
         }
+    }
+
+    private void animateTabIn(int index) {
+        View v = content.getChildAt(0);
+        if (v == null) return;
+        android.view.animation.AnimationSet set = new android.view.animation.AnimationSet(true);
+
+        android.view.animation.AlphaAnimation fade =
+                new android.view.animation.AlphaAnimation(0f, 1f);
+        fade.setDuration(180);
+        set.addAnimation(fade);
+
+        android.view.animation.ScaleAnimation scale = new android.view.animation.ScaleAnimation(
+                0.94f, 1f, 0.94f, 1f,
+                android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
+                android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f);
+        scale.setDuration(240);
+        set.addAnimation(scale);
+
+        if (index != HOME_TAB) {
+            android.view.animation.TranslateAnimation slide =
+                    new android.view.animation.TranslateAnimation(0, 0, dp(28), 0);
+            slide.setDuration(240);
+            set.addAnimation(slide);
+        }
+
+        set.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+        v.startAnimation(set);
+    }
+
+    private void pressFeedback(final View v) {
+        v.setOnTouchListener((view, ev) -> {
+            int action = ev.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(70).start();
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+            }
+            return false;
+        });
     }
 
     // ---------- плитки (в духе Windows Phone) ----------
