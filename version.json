@@ -1,7 +1,6 @@
 {
-  "versionCode": 21,
-  "versionName": "1.20",
+  "versionCode": 22,
+  "versionName": "1.21",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Проверка обновлений больше не прокручивает экран вверх; версия запрашивается мгновенно через GitHub API, APK скачивается с первым актуальным источником."
+  "notes": "Убран сторож, который пересоздавал виртуальный дисплей и приводил к остановке трансляции системой; добавлен heartbeat для статичного экрана."
 }
-

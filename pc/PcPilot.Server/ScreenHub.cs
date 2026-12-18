@@ -31,6 +31,14 @@ internal sealed class ScreenHub
         }
     }
 
+    public void KeepAlive()
+    {
+        lock (_lock)
+        {
+            if (_last != null) _lastUtc = DateTime.UtcNow;
+        }
+    }
+
     public void Report(string text)
     {
         lock (_lock)

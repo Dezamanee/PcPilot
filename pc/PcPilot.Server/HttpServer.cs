@@ -330,7 +330,7 @@ internal sealed class HttpServer : IDisposable
                         var (report, reportAge) = _screen.GetReport();
                         body = JsonSerializer.SerializeToUtf8Bytes(new
                         {
-                            receiving = age >= 0 && age < 1500,
+                            receiving = age >= 0 && age < 2500,
                             ageMs = age,
                             cameraOn = _vcam.CameraOn,
                             report,
@@ -342,6 +342,10 @@ internal sealed class HttpServer : IDisposable
                     case "/api/screen/report":
                         if (query.TryGetValue("msg", out var reportMsg))
                             _screen.Report(reportMsg);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
+                        break;
+                    case "/api/screen/ping":
+                        _screen.KeepAlive();
                         body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
                         break;
                     case "/api/screen/stop":
