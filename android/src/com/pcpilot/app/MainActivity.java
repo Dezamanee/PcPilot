@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
     private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки"};
     private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Подключение к ПК"};
     private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFF0D9488};
+    private static final int[] TILE_ICONS = {R.drawable.ic_sound, R.drawable.ic_mic, R.drawable.ic_amd,
+            R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_settings};
     private static final int HOME_TAB = -1;
     private static final int REQUEST_SCREEN = 4242;
 
@@ -332,6 +334,12 @@ public class MainActivity extends Activity {
         t.setBackground(round(TILE_COLORS[index], 26, 0));
         t.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
         t.setClickable(true);
+
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        icon.setImageResource(TILE_ICONS[index]);
+        icon.setColorFilter(0xFFFFFFFF);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+        t.addView(icon);
 
         View spacer = new View(this);
         t.addView(spacer, new LinearLayout.LayoutParams(
