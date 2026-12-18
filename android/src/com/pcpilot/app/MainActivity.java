@@ -152,6 +152,8 @@ public class MainActivity extends Activity {
 
     private String pcName = "";
     private TextView pcStatusView;
+    private TextView updateStatusView;
+    private Button updateButton;
     private final android.os.Handler pingHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pingLoop = new Runnable() {
@@ -260,6 +262,8 @@ public class MainActivity extends Activity {
             navItems[i].setBackground(active ? round(ACCENT, 16, 0) : null);
         }
         pcStatusView = null;
+        updateStatusView = null;
+        updateButton = null;
         volSeek = null;
         volPct = null;
         micSeek = null;
@@ -1054,8 +1058,11 @@ public class MainActivity extends Activity {
         LinearLayout upd = makeCard();
         upd.addView(titleText("Обновления"));
         upd.addView(bodyText("Установлена версия " + Updater.installedVersionName(this)));
-        upd.addView(bodyText(updateMessage));
-        Button check = new Button(this);
+        final TextView updMsg = bodyText(updateMessage);
+        updateStatusView = updMsg;
+        upd.addView(updMsg);
+        final Button check = new Button(this);
+        updateButton = check;
         check.setAllCaps(false);
         check.setText(updateAvailable ? "Скачать и установить" : "Проверить обновление");
         check.setTextColor(0xFF062026);
@@ -1069,7 +1076,7 @@ public class MainActivity extends Activity {
                 beginInstall();
             } else {
                 updateMessage = "Проверка обновлений…";
-                refreshSettings();
+                refreshUpdateViews();
                 checkForUpdate();
             }
         });
@@ -1108,13 +1115,22 @@ public class MainActivity extends Activity {
                     }
                 }
                 updateChecked = true;
-                refreshSettings();
+                refreshUpdateViews();
             });
         }).start();
     }
 
+    private void refreshUpdateViews() {
+        if (updateStatusView != null) updateStatusView.setText(updateMessage);
+        if (updateButton != null) {
+            updateButton.setText(updateAvailable ? "Скачать и установить" : "Проверить обновление");
+        }
+    }
+
     private void refreshSettings() {
-        if (tab == 5) selectTab(5);
+        if (tab == 5) {
+            refreshUpdateViews();
+        }
     }
 
     private void showUpdateDialog() {

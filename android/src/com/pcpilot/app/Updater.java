@@ -24,7 +24,8 @@ public final class Updater {
             "https://api.github.com/repos/Dezamanee/PcPilot/contents/version.json?ref=main",
             RAW_PREFIX + "version.json",
             "https://github.com/Dezamanee/PcPilot/raw/main/version.json",
-            JSD_PREFIX + "version.json"
+            JSD_PREFIX + "version.json",
+            "https://raw.githack.com/Dezamanee/PcPilot/main/version.json"
     };
 
     public static class Info {
@@ -67,7 +68,7 @@ public final class Updater {
             c.setRequestProperty("Cache-Control", "no-cache");
             c.setRequestProperty("User-Agent", "PcPilot");
             if (url.contains("api.github.com")) {
-                c.setRequestProperty("Accept", "application/vnd.github.raw+json");
+                c.setRequestProperty("Accept", "application/vnd.github.raw");
             }
             if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
             InputStream in = c.getInputStream();
@@ -82,35 +83,64 @@ public final class Updater {
         }
     }
 
+    private static Info parse(String text) throws Exception {
+        JSONObject o = new JSONObject(text);
+        Info info = new Info();
+        info.versionCode = o.optInt("versionCode", 0);
+        info.versionName = o.optString("versionName", "");
+        info.apkUrl = o.optString("apkUrl", "");
+        info.notes = o.optString("notes", "");
+        return info;
+    }
+
+    private static Info fetchFrom(String url) {
+        try {
+            String full = url + (url.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+            String text = readText(full);
+            Info info = parse(text);
+            return info.versionCode > 0 ? info : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public static Info fetchLatest() {
-        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-        final java.util.concurrent.atomic.AtomicReference<Info> result =
-                new java.util.concurrent.atomic.AtomicReference<>();
-        for (final String url : VERSION_URLS) {
+        Info best = fetchFrom(VERSION_URLS[0]);
+        if (best != null && best.versionCode >= 1) {
+            return best;
+        }
+        final Object lock = new Object();
+        final Info[] slot = {best};
+        final int total = VERSION_URLS.length - 1;
+        final int[] done = {0};
+        final long deadline = System.currentTimeMillis() + 5000;
+        for (int i = 1; i < VERSION_URLS.length; i++) {
+            final String url = VERSION_URLS[i];
             Thread t = new Thread(() -> {
-                try {
-                    String full = url + (url.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
-                    String text = readText(full);
-                    JSONObject o = new JSONObject(text);
-                    Info info = new Info();
-                    info.versionCode = o.optInt("versionCode", 0);
-                    info.versionName = o.optString("versionName", "");
-                    info.apkUrl = o.optString("apkUrl", "");
-                    info.notes = o.optString("notes", "");
-                    if (info.versionCode > 0 && result.compareAndSet(null, info)) {
-                        latch.countDown();
+                Info info = fetchFrom(url);
+                synchronized (lock) {
+                    if (info != null && (slot[0] == null || info.versionCode > slot[0].versionCode)) {
+                        slot[0] = info;
                     }
-                } catch (Exception ignored) {
+                    done[0]++;
+                    lock.notifyAll();
                 }
             });
             t.setDaemon(true);
             t.start();
         }
-        try {
-            latch.await(6, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (InterruptedException ignored) {
+        synchronized (lock) {
+            while (done[0] < total) {
+                long remain = deadline - System.currentTimeMillis();
+                if (remain <= 0) break;
+                try {
+                    lock.wait(remain);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+            return slot[0];
         }
-        return result.get();
     }
 
     public static File updateDir(Context ctx) {
@@ -127,12 +157,15 @@ public final class Updater {
         if (apkUrl == null || apkUrl.isEmpty()) return false;
 
         String[] candidates;
+        long ts = System.currentTimeMillis();
         if (apkUrl.startsWith(RAW_PREFIX)) {
             String rel = apkUrl.substring(RAW_PREFIX.length());
             candidates = new String[]{
-                    apkUrl,
-                    JSD_PREFIX + rel,
-                    "https://github.com/Dezamanee/PcPilot/raw/main/" + rel
+                    "https://api.github.com/repos/Dezamanee/PcPilot/contents/" + rel + "?ref=main&t=" + ts,
+                    apkUrl + "?t=" + ts,
+                    JSD_PREFIX + rel + "?t=" + ts,
+                    "https://github.com/Dezamanee/PcPilot/raw/main/" + rel + "?t=" + ts,
+                    "https://raw.githack.com/Dezamanee/PcPilot/main/" + rel + "?t=" + ts
             };
         } else {
             candidates = new String[]{apkUrl};
@@ -147,6 +180,9 @@ public final class Updater {
                 c.setInstanceFollowRedirects(true);
                 c.setRequestProperty("Cache-Control", "no-cache");
                 c.setRequestProperty("User-Agent", "PcPilot");
+                if (url.contains("api.github.com")) {
+                    c.setRequestProperty("Accept", "application/vnd.github.raw");
+                }
                 if (c.getResponseCode() != 200) continue;
 
                 int total = c.getContentLength();
