@@ -281,6 +281,7 @@ internal sealed class AmdController
     private static bool _initTried;
     private static IntPtr _ctx;
     private readonly object _gate = new();
+    private readonly GpuLoadReader _loadReader = new();
 
     private static IntPtr EnsureAdl()
     {
@@ -346,7 +347,10 @@ internal sealed class AmdController
                 {
                     if (ps.iCoreClock > 0) state.Clock = ps.iCoreClock / 100;
                     if (ps.iMemoryClock > 0) state.MemClock = ps.iMemoryClock / 100;
-                    state.Load = ps.iGPUActivityPercent;
+                    int adlLoad = Math.Clamp(ps.iGPUActivityPercent, 0, 100);
+                    int perfLoad = 0;
+                    try { perfLoad = _loadReader.Read(); } catch { }
+                    state.Load = Math.Max(adlLoad, perfLoad);
                     if (ps.iVDDC > 0) state.Voltage = ps.iVDDC;
                 }
 

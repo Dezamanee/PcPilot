@@ -914,7 +914,7 @@ public class DashView extends View {
                 if (Math.abs(tx - (cx + offsets[i])) <= halfWidths[i]) return actions[i];
             }
         }
-        return "playpause";
+        return null;
     }
 
     private void updateVolFromTouch(float tx) {
@@ -966,7 +966,8 @@ public class DashView extends View {
                     if (dur >= 600) {
                         listener.onTileLong(id);
                     } else if ("media".equals(id)) {
-                        listener.onTileTap("__media:" + mediaActionAt(tx, ty));
+                        String mact = mediaActionAt(tx, ty);
+                        listener.onTileTap(mact == null ? "media" : "__media:" + mact);
                     } else {
                         listener.onTileTap(id);
                     }

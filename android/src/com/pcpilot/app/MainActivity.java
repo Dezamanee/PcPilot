@@ -217,6 +217,28 @@ public class MainActivity extends Activity {
     private volatile int turnOffMinutes = 60;
     private volatile String gpuClock = "—";
     private volatile String gpuTempText = "—";
+    private AlertDialog mediaDialog;
+    private android.widget.ImageView mediaArtView;
+    private TextView mediaArtPlaceholder;
+    private TextView mediaDialogTitle;
+    private TextView mediaDialogArtist;
+    private SeekBar mediaSeek;
+    private TextView mediaPosText;
+    private TextView mediaDurText;
+    private MediaControlsView mediaControls;
+    private SeekBar mediaVolSeek;
+    private TextView mediaVolVal;
+    private boolean mediaSeekDragging = false;
+    private boolean mediaVolTouching = false;
+    private String mediaArtLoadedKey = "";
+    private final java.util.HashMap<String, android.graphics.Bitmap> mediaArtCache = new java.util.HashMap<>();
+    private volatile boolean mediaHasArt = false;
+    private volatile String dashMediaStatus = "none";
+    private volatile String dashMediaTitle = "";
+    private volatile String dashMediaArtist = "";
+    private volatile String dashMediaSource = "";
+    private volatile long dashMediaPos = 0;
+    private volatile long dashMediaDur = 0;
     private volatile boolean amdRequestRunning = false;
     private volatile long amdLastSettingsAt = 0;
     private TextView amdUpdatedView;
@@ -306,6 +328,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (mediaDialog != null) {
+            dismissMediaDialog();
+            return;
+        }
         if (drawerOpen) {
             closeDrawer();
         } else if (tab != HOME_TAB) {
@@ -861,13 +887,261 @@ public class MainActivity extends Activity {
         prefs.edit().putString("dash_layout_" + idx, ids.toString()).apply();
     }
 
-    private void openMediaDialog() {
-        final String[] actions = {"playpause", "next", "prev", "stop"};
-        String[] names = {"Пауза / продолжить", "Следующий трек", "Предыдущий трек", "Стоп"};
-        new AlertDialog.Builder(this)
-                .setTitle("Плеер на ПК")
-                .setItems(names, (d, w) -> sendDashCommand("/api/media?action=" + actions[w], "Отправлено"))
-                .show();
+    private void dismissMediaDialog() {
+        if (mediaDialog != null) {
+            try { mediaDialog.dismiss(); } catch (Exception ignored) { }
+        }
+        mediaDialog = null;
+        mediaArtView = null;
+        mediaArtPlaceholder = null;
+        mediaDialogTitle = null;
+        mediaDialogArtist = null;
+        mediaSeek = null;
+        mediaPosText = null;
+        mediaDurText = null;
+        mediaControls = null;
+        mediaVolSeek = null;
+        mediaVolVal = null;
+        mediaSeekDragging = false;
+        mediaVolTouching = false;
+        mediaArtLoadedKey = "";
+    }
+
+    private void showMediaPlayerDialog() {
+        if (paused || host.isEmpty()) {
+            Toast.makeText(this, "Нет связи с ПК", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        dismissMediaDialog();
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(14), dp(16), dp(14));
+        root.setBackground(round(0xFF10141A, 24, 0xFF252B34));
+
+        FrameLayout artWrap = new FrameLayout(this);
+        artWrap.setBackground(round(0xFF1B2026, 20, 0xFF252B34));
+        artWrap.setClipToOutline(true);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(190), dp(190));
+        alp.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(artWrap, alp);
+
+        TextView placeholder = tileLabel("♪", 64, 0xFF5A6472, true);
+        placeholder.setGravity(Gravity.CENTER);
+        artWrap.addView(placeholder, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mediaArtPlaceholder = placeholder;
+
+        android.widget.ImageView art = new android.widget.ImageView(this);
+        art.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        art.setVisibility(View.GONE);
+        artWrap.addView(art, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mediaArtView = art;
+
+        mediaDialogTitle = tileLabel("—", 18, 0xFFF1F3F6, true);
+        mediaDialogTitle.setGravity(Gravity.CENTER_HORIZONTAL);
+        mediaDialogTitle.setSingleLine(true);
+        mediaDialogTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(12);
+        root.addView(mediaDialogTitle, tlp);
+
+        mediaDialogArtist = tileLabel("", 13, 0xFF8A93A0, false);
+        mediaDialogArtist.setGravity(Gravity.CENTER_HORIZONTAL);
+        mediaDialogArtist.setSingleLine(true);
+        mediaDialogArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams al2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        al2.topMargin = dp(2);
+        root.addView(mediaDialogArtist, al2);
+
+        mediaSeek = makeSeek(1000, 0, 0xFFFF7A45, 0x33FFFFFF);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        root.addView(mediaSeek, slp);
+        mediaSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (fromUser && mediaPosText != null) {
+                    mediaPosText.setText(fmtMs((long) ((double) progress / 1000.0 * dashMediaDur)));
+                }
+            }
+            public void onStartTrackingTouch(SeekBar s) {
+                mediaSeekDragging = true;
+            }
+            public void onStopTrackingTouch(SeekBar s) {
+                mediaSeekDragging = false;
+                long pos = (long) ((double) s.getProgress() / 1000.0 * dashMediaDur);
+                sendDashCommand("/api/media?action=seek&pos=" + pos, "Перемотка");
+            }
+        });
+
+        LinearLayout times = rowBox();
+        mediaPosText = tileLabel("0:00", 11, 0xFF8A93A0, false);
+        times.addView(mediaPosText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mediaDurText = tileLabel("0:00", 11, 0xFF8A93A0, false);
+        mediaDurText.setGravity(Gravity.END);
+        times.addView(mediaDurText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(times);
+
+        mediaControls = new MediaControlsView(this);
+        mediaControls.setListener(action -> {
+            if ("playpause".equals(action)) sendDashCommand("/api/media?action=playpause", "Пауза / продолжить");
+            else if ("stop".equals(action)) sendDashCommand("/api/media?action=stop", "Стоп");
+            else if ("next".equals(action)) sendDashCommand("/api/media?action=next", "Следующий трек");
+            else if ("prev".equals(action)) sendDashCommand("/api/media?action=prev", "Предыдущий трек");
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(84));
+        clp.topMargin = dp(4);
+        root.addView(mediaControls, clp);
+
+        LinearLayout volRow = rowBox();
+        volRow.setGravity(Gravity.CENTER_VERTICAL);
+        volRow.setPadding(0, dp(4), 0, 0);
+        volRow.addView(tileLabel("Громкость", 12, 0xFF8A93A0, false));
+        mediaVolSeek = makeSeek(100, pcVol, 0xFFFF7A45, 0x33FFFFFF);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        vlp.leftMargin = dp(10);
+        vlp.rightMargin = dp(8);
+        volRow.addView(mediaVolSeek, vlp);
+        mediaVolVal = tileLabel(pcVol + "%", 12, 0xFFF1F3F6, true);
+        volRow.addView(mediaVolVal);
+        mediaVolSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (fromUser) {
+                    mediaVolVal.setText(p + "%");
+                    pcVol = p;
+                    lastUserAudioChangeAt = System.currentTimeMillis();
+                    if (volSendScheduled >= 0) pingHandler.removeCallbacks(volSendTask);
+                    volSendScheduled = (int) (System.currentTimeMillis() & 0x3FFFFFFF);
+                    pingHandler.postDelayed(volSendTask, 120);
+                }
+            }
+            public void onStartTrackingTouch(SeekBar s) {
+                mediaVolTouching = true;
+            }
+            public void onStopTrackingTouch(SeekBar s) {
+                mediaVolTouching = false;
+                sendCommand("/api/volume?value=" + pcVol);
+            }
+        });
+        root.addView(volRow);
+
+        mediaDialog = new AlertDialog.Builder(this).setView(root).create();
+        mediaDialog.setOnDismissListener(d -> {
+            mediaDialog = null;
+            mediaArtView = null;
+            mediaArtPlaceholder = null;
+            mediaDialogTitle = null;
+            mediaDialogArtist = null;
+            mediaSeek = null;
+            mediaPosText = null;
+            mediaDurText = null;
+            mediaControls = null;
+            mediaVolSeek = null;
+            mediaVolVal = null;
+            mediaSeekDragging = false;
+            mediaVolTouching = false;
+        });
+        mediaDialog.show();
+        applyMediaToDialog();
+        fetchDash();
+    }
+
+    private void applyMediaToDialog() {
+        if (mediaDialogTitle == null) return;
+        mediaDialogTitle.setText(dashMediaTitle.isEmpty() ? "Ничего не играет" : dashMediaTitle);
+        String sub = dashMediaArtist;
+        if (sub.isEmpty()) sub = dashMediaSource;
+        mediaDialogArtist.setText(sub);
+        if (!mediaSeekDragging && mediaSeek != null) {
+            int prog = dashMediaDur > 0 ? (int) Math.round(1000.0 * dashMediaPos / dashMediaDur) : 0;
+            mediaSeek.setProgress(clampInt(prog, 0, 1000));
+            if (mediaPosText != null) mediaPosText.setText(fmtMs(dashMediaPos));
+        }
+        if (mediaDurText != null) mediaDurText.setText(fmtMs(dashMediaDur));
+        if (mediaControls != null) mediaControls.setPlaying("playing".equals(dashMediaStatus));
+        if (mediaVolVal != null) mediaVolVal.setText(pcVol + "%");
+        if (mediaVolSeek != null && !mediaVolTouching) mediaVolSeek.setProgress(clampInt(pcVol, 0, 100));
+        updateMediaArt();
+    }
+
+    private void updateMediaArt() {
+        if (mediaArtView == null) return;
+        String key = dashMediaTitle + "|" + dashMediaArtist;
+        if (key.equals(mediaArtLoadedKey)) return;
+        mediaArtLoadedKey = key;
+        boolean hasArt = mediaHasArt && !dashMediaTitle.isEmpty();
+        if (!hasArt) {
+            mediaArtView.setVisibility(View.GONE);
+            if (mediaArtPlaceholder != null) mediaArtPlaceholder.setVisibility(View.VISIBLE);
+            return;
+        }
+        android.graphics.Bitmap cached = mediaArtCache.get(key);
+        if (cached != null) {
+            mediaArtView.setImageBitmap(cached);
+            mediaArtView.setVisibility(View.VISIBLE);
+            if (mediaArtPlaceholder != null) mediaArtPlaceholder.setVisibility(View.GONE);
+            return;
+        }
+        loadMediaArt(key);
+    }
+
+    private void loadMediaArt(final String key) {
+        final String h = host;
+        final int p = port;
+        new Thread(() -> {
+            byte[] data = httpGetBytes(h, p, "/api/media/art");
+            android.graphics.Bitmap bmp = null;
+            if (data != null && data.length > 0) {
+                bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+            }
+            final android.graphics.Bitmap result = bmp;
+            if (result != null) {
+                mediaArtCache.put(key, result);
+            }
+            runOnUiThread(() -> {
+                if (mediaArtView == null || !key.equals(mediaArtLoadedKey)) return;
+                if (result != null) {
+                    mediaArtView.setImageBitmap(result);
+                    mediaArtView.setVisibility(View.VISIBLE);
+                    if (mediaArtPlaceholder != null) mediaArtPlaceholder.setVisibility(View.GONE);
+                } else {
+                    mediaArtView.setVisibility(View.GONE);
+                    if (mediaArtPlaceholder != null) mediaArtPlaceholder.setVisibility(View.VISIBLE);
+                }
+            });
+        }).start();
+    }
+
+    private byte[] httpGetBytes(String h, int p, String path) {
+        try {
+            URL url = Net.makeUrl(h, p, path, token);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(6000);
+            if (conn.getResponseCode() == 200) {
+                java.io.InputStream in = conn.getInputStream();
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[8192];
+                int n;
+                while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                in.close();
+                conn.disconnect();
+                return bo.toByteArray();
+            }
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static String fmtMs(long ms) {
+        if (ms < 0) ms = 0;
+        long total = ms / 1000;
+        return String.format(java.util.Locale.US, "%d:%02d", total / 60, total % 60);
     }
 
     private void openPrepareDialog() {
@@ -1178,7 +1452,7 @@ public class MainActivity extends Activity {
                 openTurnOffDialog();
                 break;
             case "media":
-                openMediaDialog();
+                showMediaPlayerDialog();
                 break;
             case "vol":
                 sendDashCommand("/api/mute?value=" + (pcMuted ? "0" : "1"), pcMuted ? "Звук включён" : "Звук заглушён");
@@ -1417,9 +1691,18 @@ public class MainActivity extends Activity {
             weatherDesc = weather.optString("desc", "");
         }
         if (media != null) {
-            dashView.setMediaState(media.optBoolean("available", false), media.optString("status", "none"),
-                    media.optString("title", ""), media.optString("artist", ""),
-                    media.optLong("positionMs", 0), media.optLong("durationMs", 0));
+            dashMediaStatus = media.optString("status", "none");
+            dashMediaTitle = media.optString("title", "");
+            dashMediaArtist = media.optString("artist", "");
+            dashMediaSource = media.optString("source", "");
+            dashMediaPos = media.optLong("positionMs", 0);
+            dashMediaDur = media.optLong("durationMs", 0);
+            mediaHasArt = media.optBoolean("hasArt", false);
+            if (dashView != null) {
+                dashView.setMediaState(media.optBoolean("available", false), dashMediaStatus,
+                        dashMediaTitle, dashMediaArtist, dashMediaPos, dashMediaDur);
+            }
+            applyMediaToDialog();
         }
         boolean sched = false;
         int remain = 0;
@@ -1470,6 +1753,7 @@ public class MainActivity extends Activity {
 
     private void selectTab(int index) {
         boolean animate = tab != index;
+        if (index != HOME_TAB) dismissMediaDialog();
         tab = index;
         if (backBtn != null) backBtn.setVisibility(index == HOME_TAB ? View.GONE : View.VISIBLE);
         pcStatusView = null;

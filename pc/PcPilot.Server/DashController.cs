@@ -538,7 +538,8 @@ internal sealed class DashController
                 artist = media.Artist,
                 source = media.Source,
                 positionMs = media.PositionMs,
-                durationMs = media.DurationMs
+                durationMs = media.DurationMs,
+                hasArt = media.HasArt
             },
             weather = weatherObj,
             shutdown = ShutdownInfo()
@@ -556,7 +557,18 @@ internal sealed class DashController
             artist = m.Artist,
             source = m.Source,
             positionMs = m.PositionMs,
-            durationMs = m.DurationMs
+            durationMs = m.DurationMs,
+            hasArt = m.HasArt
         };
+    }
+
+    public Task<bool> MediaSeekAsync(long positionMs)
+    {
+        return _media.SeekAsync(positionMs);
+    }
+
+    public (byte[]? bytes, string contentType) MediaArt()
+    {
+        return _media.GetArt();
     }
 }

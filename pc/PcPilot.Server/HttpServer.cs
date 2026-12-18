@@ -430,13 +430,37 @@ internal sealed class HttpServer : IDisposable
                     case "/api/media":
                     {
                         query.TryGetValue("action", out var mediaAction);
-                        bool ok = _dash.Media(mediaAction ?? "");
+                        string ma = (mediaAction ?? "").Trim().ToLowerInvariant();
+                        bool ok;
+                        if (ma == "seek")
+                        {
+                            long posMs = 0;
+                            if (query.TryGetValue("pos", out var posStr)) long.TryParse(posStr, out posMs);
+                            ok = await _dash.MediaSeekAsync(posMs);
+                        }
+                        else
+                        {
+                            ok = _dash.Media(ma);
+                        }
                         body = JsonSerializer.SerializeToUtf8Bytes(new { ok }, JsonOpts);
                         break;
                     }
                     case "/api/media/status":
                         body = JsonSerializer.SerializeToUtf8Bytes(await _dash.MediaStatusObjectAsync(), JsonOpts);
                         break;
+                    case "/api/media/art":
+                    {
+                        var (artBytes, artType) = _dash.MediaArt();
+                        if (artBytes == null || artBytes.Length == 0)
+                        {
+                            body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no art" }, JsonOpts);
+                            status = 404;
+                            break;
+                        }
+                        await WriteResponseAsync(stream, 200, artType, artBytes, null, !closeRequested);
+                        responseSent = true;
+                        break;
+                    }
                     case "/api/screenshot":
                     {
                         query.TryGetValue("mode", out var shotMode);
