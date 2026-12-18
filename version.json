@@ -1,6 +1,6 @@
 {
-  "versionCode": 23,
-  "versionName": "1.22",
+  "versionCode": 24,
+  "versionName": "1.23",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Новая вкладка «Система»: загрузка ЦП, ОЗУ, GPU, диска и сети ПК, список процессов и завершение задач с телефона."
+  "notes": "Вкладка AMD теперь обновляет данные с ПК каждую секунду (температура, загрузка, частоты, вентилятор, напряжение) с отметкой времени обновления."
 }

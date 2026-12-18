@@ -163,12 +163,21 @@ public class MainActivity extends Activity {
     private TextView sysDetailView;
     private LinearLayout processListBox;
     private String processListSig = "";
+    private volatile boolean amdRequestRunning = false;
+    private volatile long amdLastSettingsAt = 0;
+    private TextView amdUpdatedView;
     private final android.os.Handler pingHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pingLoop = new Runnable() {
         public void run() {
             if (!paused && !host.isEmpty()) ping();
             pingHandler.postDelayed(this, 4000);
+        }
+    };
+    private final Runnable amdLoop = new Runnable() {
+        public void run() {
+            if (tab == 2 && !paused && connected) fetchAmd();
+            if (tab == 2) pingHandler.postDelayed(this, 1000);
         }
     };
 
@@ -307,7 +316,10 @@ public class MainActivity extends Activity {
         screenBtn = null;
         screenTitleView = null;
         screenStatusView = null;
+        amdUpdatedView = null;
+        amdRequestRunning = false;
         pingHandler.removeCallbacks(screenUiLoop);
+        pingHandler.removeCallbacks(amdLoop);
         if (touchpadView != null) {
             touchpadView.cancelGesture();
             touchpadView = null;
@@ -320,7 +332,12 @@ public class MainActivity extends Activity {
                 : tab == 4 ? touchpadTab()
                 : tab == 5 ? systemTab()
                 : settingsTab());
-        if (index == 2 && connected) fetchAmd();
+        if (index == 2) {
+            amdLastSettingsAt = 0;
+            if (connected) fetchAmd();
+            pingHandler.removeCallbacks(amdLoop);
+            pingHandler.postDelayed(amdLoop, 1000);
+        }
         if (index == 3) {
             refreshScreenUi();
             pingHandler.post(screenUiLoop);
@@ -670,6 +687,13 @@ public class MainActivity extends Activity {
         stats2.addView(statTile("Вентилятор", amdLoaded ? amdFan : "—", "об/мин", 0xFF0D9488), midParams(118));
         stats2.addView(statTile("Напряжение", amdLoaded ? amdVolt : "—", "мВ", 0xFF64748B));
         box.addView(stats2, gap(stats2));
+
+        TextView amdUpd = noteText("Обновление данных…");
+        amdUpdatedView = amdUpd;
+        amdUpd.setOnClickListener(v -> {
+            if (connected) fetchAmd();
+        });
+        box.addView(amdUpd, gap(amdUpd));
 
         LinearLayout launchTile = tile(0xFFDC2626, 104);
         launchTile.addView(tileLabel("Radeon Software", 19, 0xFFFFFFFF, true));
@@ -1467,6 +1491,12 @@ public class MainActivity extends Activity {
             downloadAndInstall();
         }
         if (tab == 3) selectTab(3);
+        if (tab == 2) {
+            amdLastSettingsAt = 0;
+            if (connected) fetchAmd();
+            pingHandler.removeCallbacks(amdLoop);
+            pingHandler.postDelayed(amdLoop, 1000);
+        }
         if (System.currentTimeMillis() - updateCheckStartedAt > 45000) checkForUpdate();
         pingHandler.post(pingLoop);
     }
@@ -1476,6 +1506,7 @@ public class MainActivity extends Activity {
         super.onPause();
         pingHandler.removeCallbacks(pingLoop);
         pingHandler.removeCallbacks(screenUiLoop);
+        pingHandler.removeCallbacks(amdLoop);
     }
 
     // ---------- связь ----------
@@ -1540,7 +1571,6 @@ public class MainActivity extends Activity {
                 if (pcStatusView != null) pcStatusView.setText(connectionLine());
                 if (result) {
                     fetchAudio();
-                    if (tab == 2) fetchAmd();
                     if (tab == 5) fetchSystem();
                 }
             });
@@ -1571,23 +1601,32 @@ public class MainActivity extends Activity {
     }
 
     private void fetchAmd() {
-        if (host.isEmpty() || paused || !connected) return;
+        if (host.isEmpty() || paused || !connected || amdRequestRunning) return;
+        amdRequestRunning = true;
         new Thread(() -> {
-            String st = httpGetAmd("/api/amd", 2500);
-            if (st != null) {
-                try {
-                    final org.json.JSONObject o = new org.json.JSONObject(st);
-                    runOnUiThread(() -> applyAmdJson(o));
-                } catch (Exception ignored) {
+            try {
+                String st = httpGetAmd("/api/amd", 2500);
+                if (st != null) {
+                    try {
+                        final org.json.JSONObject o = new org.json.JSONObject(st);
+                        runOnUiThread(() -> applyAmdJson(o));
+                    } catch (Exception ignored) {
+                    }
                 }
-            }
-            String se = httpGetAmd("/api/amd/settings", 3000);
-            if (se != null) {
-                try {
-                    final org.json.JSONObject o = new org.json.JSONObject(se);
-                    runOnUiThread(() -> applyAmdSettingsJson(o));
-                } catch (Exception ignored) {
+                long now = System.currentTimeMillis();
+                if (amdLastSettingsAt == 0 || now - amdLastSettingsAt > 4000) {
+                    String se = httpGetAmd("/api/amd/settings", 3000);
+                    if (se != null) {
+                        try {
+                            final org.json.JSONObject o = new org.json.JSONObject(se);
+                            amdLastSettingsAt = now;
+                            runOnUiThread(() -> applyAmdSettingsJson(o));
+                        } catch (Exception ignored) {
+                        }
+                    }
                 }
+            } finally {
+                runOnUiThread(() -> amdRequestRunning = false);
             }
         }).start();
     }
@@ -1607,6 +1646,11 @@ public class MainActivity extends Activity {
         if (amdMemView != null) amdMemView.setText(amdMem);
         if (amdVoltView != null) amdVoltView.setText(amdVolt);
         if (amdFanView != null) amdFanView.setText(amdFan);
+        if (amdUpdatedView != null) {
+            String time = String.valueOf(android.text.format.DateFormat.format(
+                    "HH:mm:ss", System.currentTimeMillis()));
+            amdUpdatedView.setText("Обновлено в " + time + " · обновляется каждую секунду");
+        }
     }
 
     private void applyAmdSettingsJson(org.json.JSONObject o) {
