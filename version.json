@@ -1,6 +1,6 @@
 {
-  "versionCode": 37,
-  "versionName": "1.36",
+  "versionCode": 38,
+  "versionName": "1.37",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "На плитках стартового экрана появились иконки разделов (Звук, Микрофон, AMD, Экран, Тачпад, Система, Настройки)."
+  "notes": "Новая плитка «Питание»: выключение, перезагрузка, спящий режим, гибернация, блокировка и выход из аккаунта Windows — с подтверждением."
 }

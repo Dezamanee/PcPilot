@@ -311,6 +311,18 @@ internal sealed class HttpServer : IDisposable
                         body = JsonSerializer.SerializeToUtf8Bytes(new { ok = killOk, error = killErr }, JsonOpts);
                         break;
                     }
+                    case "/api/power":
+                    {
+                        query.TryGetValue("action", out var powerAction);
+                        var (powerOk, powerErr) = PowerController.Execute(powerAction);
+                        body = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            ok = powerOk,
+                            action = powerAction ?? "",
+                            error = powerErr
+                        }, JsonOpts);
+                        break;
+                    }
                     case "/api/mouse/move":
                     {
                         _mouse.Move(QueryInt(query, "dx"), QueryInt(query, "dy"));

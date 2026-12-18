@@ -40,11 +40,11 @@ public class MainActivity extends Activity {
     private static final int GREEN = 0xFF3DDC97;
     private static final int RED = 0xFFFF6B6B;
 
-    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки"};
-    private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Подключение к ПК"};
-    private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFF0D9488};
+    private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки", "Питание"};
+    private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Подключение к ПК", "Выключить, сон, блокировка"};
+    private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFF0D9488, 0xFFEA580C};
     private static final int[] TILE_ICONS = {R.drawable.ic_sound, R.drawable.ic_mic, R.drawable.ic_amd,
-            R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_settings};
+            R.drawable.ic_screen, R.drawable.ic_touchpad, R.drawable.ic_system, R.drawable.ic_settings, R.drawable.ic_power};
     private static final int HOME_TAB = -1;
     private static final int REQUEST_SCREEN = 4242;
 
@@ -425,7 +425,8 @@ public class MainActivity extends Activity {
                 : index == 3 ? screenTab()
                 : index == 4 ? touchpadTab()
                 : index == 5 ? systemTab()
-                : settingsTab());
+                : index == 6 ? settingsTab()
+                : powerTab());
         if (animate) animateTabIn(index);
         if (index == 2) {
             amdLastSettingsAt = 0;
@@ -1692,6 +1693,116 @@ public class MainActivity extends Activity {
             sendMousePath("/api/mouse/click?button=" + button);
         });
         return b;
+    }
+
+    // ---------- вкладка Питание ----------
+    private View powerTab() {
+        LinearLayout box = column();
+
+        LinearLayout head = tile(0xFFEA580C, 104);
+        head.addView(tileLabel("Питание ПК", 19, 0xFFFFFFFF, true));
+        head.addView(tileLabel(connected ? "Команда выполнится на компьютере" : "Нет связи с ПК", 12, 0xCCFFFFFF, false));
+        box.addView(head);
+
+        LinearLayout row1 = rowBox();
+        powerTile(row1, "Выключить ПК", "Завершить работу Windows", 0xFFB91C1C,
+                "shutdown", "Выключить компьютер?", true);
+        powerTile(row1, "Перезагрузить", "Перезапуск Windows", 0xFFC2410C,
+                "restart", "Перезагрузить компьютер?", false);
+        box.addView(row1, gap(row1));
+
+        LinearLayout row2 = rowBox();
+        powerTile(row2, "Спящий режим", "Быстрое засыпание", 0xFF1D4ED8,
+                "sleep", "Перевести компьютер в спящий режим?", true);
+        powerTile(row2, "Гибернация", "Выключение с сохранением сеанса", 0xFF6D28D9,
+                "hibernate", "Перевести компьютер в режим гибернации?", false);
+        box.addView(row2, gap(row2));
+
+        LinearLayout row3 = rowBox();
+        powerTile(row3, "Заблокировать", "Экран блокировки Windows", 0xFF334155,
+                "lock", "Заблокировать компьютер?", true);
+        powerTile(row3, "Выйти из аккаунта", "Завершить сеанс Windows", 0xFF0F766E,
+                "logoff", "Выйти из учётной записи Windows?", false);
+        box.addView(row3, gap(row3));
+
+        TextView note = noteText("Команды выполняются на ПК под текущим пользователем. "
+                + "Если Windows не даст выполнить действие или отключить ПК не удалось, "
+                + "появится сообщение об ошибке.");
+        box.addView(note, gap(note));
+
+        return wrapScroll(box);
+    }
+
+    private void powerTile(LinearLayout row, String title, String sub, int color,
+                           final String action, final String confirmText, boolean left) {
+        LinearLayout t = halfTile(color, 128, left);
+        t.setClickable(true);
+        t.addView(tileLabel(title, 17, 0xFFFFFFFF, true));
+        t.addView(tileLabel(sub, 11, 0xCCFFFFFF, false));
+        t.setOnClickListener(v -> {
+            if (!connected) {
+                Toast.makeText(this, "Нет связи с ПК — проверьте подключение", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setMessage(confirmText)
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Да", (d, w) -> sendPower(action))
+                    .show();
+        });
+        pressFeedback(t);
+        row.addView(t);
+    }
+
+    private void sendPower(final String action) {
+        final String h = host;
+        final int p = port;
+        if (h.isEmpty() || paused) return;
+        new Thread(() -> {
+            String msg;
+            try {
+                URL url = Net.makeUrl(h, p, "/api/power?action=" + action, token);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(5000);
+                int code = conn.getResponseCode();
+                java.io.InputStream in = code == 200 ? conn.getInputStream() : conn.getErrorStream();
+                String resp = "";
+                if (in != null) {
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[1024];
+                    int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    in.close();
+                    resp = new String(bo.toByteArray(), "UTF-8");
+                }
+                conn.disconnect();
+                org.json.JSONObject o = new org.json.JSONObject(resp);
+                if (o.optBoolean("ok", false)) {
+                    msg = powerMessage(action);
+                } else {
+                    String err = o.optString("error", "");
+                    msg = err.isEmpty() ? "Ошибка выполнения команды" : err;
+                }
+            } catch (Exception e) {
+                msg = "Нет связи с ПК";
+            }
+            final String out = msg;
+            runOnUiThread(() -> Toast.makeText(this, out, Toast.LENGTH_SHORT).show());
+        }).start();
+    }
+
+    private static String powerMessage(String action) {
+        switch (action) {
+            case "shutdown": return "Команда выключения отправлена";
+            case "restart": return "Команда перезагрузки отправлена";
+            case "sleep": return "ПК переходит в спящий режим";
+            case "hibernate": return "ПК переходит в режим гибернации";
+            case "lock": return "Компьютер заблокирован";
+            case "logoff": return "Выход из учётной записи Windows";
+            default: return "Команда отправлена";
+        }
     }
 
     // ---------- вкладка Настройки ----------
