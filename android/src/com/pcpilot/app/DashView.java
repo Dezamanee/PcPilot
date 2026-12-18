@@ -482,20 +482,33 @@ public class DashView extends View {
             return;
         }
         if (id.equals("media")) {
-            iconMusic(canvas, x + 32 * d, y + 36 * d, 1.25f, TEXT);
-            txtFit(canvas, "медиа-клавиши ПК", px + 54 * d, y + 30 * d, 11, 8, w - 54 * d - 14 * d, MUTED, false);
-            float by = bottom - 30 * d;
-            iconPrev(canvas, cx - 62 * d, by, 1.0f, MUTED);
+            iconMusic(canvas, x + 32 * d, y + 36 * d, 1.2f, TEXT);
+            txtFit(canvas, "Плеер", px + 54 * d, y + 28 * d, 14, 10, w - 54 * d - 14 * d, TEXT, true);
+            txtFit(canvas, "медиа-клавиши ПК", px + 54 * d, y + 46 * d, 10, 8, w - 54 * d - 14 * d, MUTED, false);
+            float by = bottom - 40 * d;
+            float b1 = cx - 96 * d;
+            float b2 = cx - 32 * d;
+            float b3 = cx + 32 * d;
+            float b4 = cx + 96 * d;
+            // назад
+            fillStyle(0xFF2A3038);
+            canvas.drawCircle(b1, by, 19 * d, p);
+            iconPrev(canvas, b1, by, 0.75f, TEXT);
+            // пауза/продолжить
             fillStyle(0xFF4B525C);
-            canvas.drawRoundRect(cx - 34 * d, by - 16 * d, cx + 34 * d, by + 16 * d, 16 * d, 16 * d, p);
+            canvas.drawRoundRect(b2 - 28 * d, by - 19 * d, b2 + 28 * d, by + 19 * d,
+                    19 * d, 19 * d, p);
+            iconPlay(canvas, b2, by, 0.9f, TEXT);
+            // стоп
+            fillStyle(0xFF2A3038);
+            canvas.drawCircle(b3, by, 19 * d, p);
             fillStyle(TEXT);
-            path.reset();
-            path.moveTo(cx - 6 * d, by - 8 * d);
-            path.lineTo(cx - 6 * d, by + 8 * d);
-            path.lineTo(cx + 9 * d, by);
-            path.close();
-            canvas.drawPath(path, p);
-            iconNext(canvas, cx + 62 * d, by, 1.0f, MUTED);
+            canvas.drawRoundRect(b3 - 5.5f * d, by - 5.5f * d, b3 + 5.5f * d, by + 5.5f * d,
+                    1.5f * d, 1.5f * d, p);
+            // следующий трек
+            fillStyle(0xFF2A3038);
+            canvas.drawCircle(b4, by, 19 * d, p);
+            iconNext(canvas, b4, by, 0.75f, TEXT);
             return;
         }
         if (id.equals("clock")) {
@@ -845,6 +858,22 @@ public class DashView extends View {
         return null;
     }
 
+    private String mediaActionAt(float tx, float ty) {
+        R r = rects.get("media");
+        if (r == null) return "playpause";
+        float cx = r.x + r.w / 2f;
+        float by = r.y + r.h - 40 * d;
+        String[] actions = {"prev", "playpause", "stop", "next"};
+        float[] offsets = {-96 * d, -32 * d, 32 * d, 96 * d};
+        float[] halfWidths = {26 * d, 34 * d, 26 * d, 26 * d};
+        if (Math.abs(ty - by) <= 26 * d) {
+            for (int i = 0; i < actions.length; i++) {
+                if (Math.abs(tx - (cx + offsets[i])) <= halfWidths[i]) return actions[i];
+            }
+        }
+        return "playpause";
+    }
+
     private void updateVolFromTouch(float tx) {
         if (dragRect == null) return;
         float tx0 = dragRect.x + 16 * d;
@@ -891,8 +920,13 @@ public class DashView extends View {
                 dragId = null;
                 if (action == MotionEvent.ACTION_UP && listener != null) {
                     long dur = System.currentTimeMillis() - downAt;
-                    if (dur >= 600) listener.onTileLong(id);
-                    else listener.onTileTap(id);
+                    if (dur >= 600) {
+                        listener.onTileLong(id);
+                    } else if ("media".equals(id)) {
+                        listener.onTileTap("__media:" + mediaActionAt(tx, ty));
+                    } else {
+                        listener.onTileTap(id);
+                    }
                 }
             }
             return true;

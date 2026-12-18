@@ -1116,6 +1116,18 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Нет связи с ПК — проверьте подключение", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (id.startsWith("__media:")) {
+            String act = id.substring(8);
+            String msg;
+            switch (act) {
+                case "stop": msg = "Стоп"; break;
+                case "next": msg = "Следующий трек"; break;
+                case "prev": msg = "Предыдущий трек"; break;
+                default: msg = "Пауза / продолжить"; break;
+            }
+            sendDashCommand("/api/media?action=" + wpEncode(act), msg);
+            return;
+        }
         switch (id) {
             case "broadcast":
                 sendDashCommand("/api/obs/stream?action=" + (obsStreaming ? "stop" : "start"),
