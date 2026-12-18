@@ -168,6 +168,10 @@ public class MainActivity extends Activity {
     private volatile boolean amdRequestRunning = false;
     private volatile long amdLastSettingsAt = 0;
     private TextView amdUpdatedView;
+    private SparklineView amdLoadSpark;
+    private SparklineView amdTempSpark;
+    private TextView amdLoadGraphVal;
+    private TextView amdTempGraphVal;
     private final android.os.Handler pingHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pingLoop = new Runnable() {
@@ -179,7 +183,7 @@ public class MainActivity extends Activity {
     private final Runnable amdLoop = new Runnable() {
         public void run() {
             if (tab == 2 && !paused && connected) fetchAmd();
-            if (tab == 2) pingHandler.postDelayed(this, 1000);
+            if (tab == 2) pingHandler.postDelayed(this, 500);
         }
     };
     private final Runnable sysLoop = new Runnable() {
@@ -328,6 +332,10 @@ public class MainActivity extends Activity {
         screenTitleView = null;
         screenStatusView = null;
         amdUpdatedView = null;
+        amdLoadSpark = null;
+        amdTempSpark = null;
+        amdLoadGraphVal = null;
+        amdTempGraphVal = null;
         amdRequestRunning = false;
         pingHandler.removeCallbacks(screenUiLoop);
         pingHandler.removeCallbacks(amdLoop);
@@ -347,7 +355,7 @@ public class MainActivity extends Activity {
             amdLastSettingsAt = 0;
             if (connected) fetchAmd();
             pingHandler.removeCallbacks(amdLoop);
-            pingHandler.postDelayed(amdLoop, 1000);
+            pingHandler.postDelayed(amdLoop, 500);
         }
         if (index == 3) {
             refreshScreenUi();
@@ -709,6 +717,41 @@ public class MainActivity extends Activity {
             if (connected) fetchAmd();
         });
         box.addView(amdUpd, gap(amdUpd));
+
+        LinearLayout graphs = rowBox();
+        LinearLayout loadCard = new LinearLayout(this);
+        loadCard.setOrientation(LinearLayout.VERTICAL);
+        loadCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        loadCard.setBackground(round(CARD, 20, STROKE));
+        loadCard.addView(tileLabel("Загрузка ГП", 11, MUTED, false));
+        amdLoadGraphVal = tileLabel("—", 18, TEXT, true);
+        loadCard.addView(amdLoadGraphVal);
+        amdLoadSpark = new SparklineView(this, 0xFFEF4444, 100f);
+        LinearLayout.LayoutParams lsp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        lsp.topMargin = dp(6);
+        loadCard.addView(amdLoadSpark, lsp);
+        LinearLayout.LayoutParams glp1 = new LinearLayout.LayoutParams(0, dp(148), 1f);
+        loadCard.setLayoutParams(glp1);
+        graphs.addView(loadCard);
+
+        LinearLayout tempCard = new LinearLayout(this);
+        tempCard.setOrientation(LinearLayout.VERTICAL);
+        tempCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tempCard.setBackground(round(CARD, 20, STROKE));
+        tempCard.addView(tileLabel("Температура ГП", 11, MUTED, false));
+        amdTempGraphVal = tileLabel("—", 18, TEXT, true);
+        tempCard.addView(amdTempGraphVal);
+        amdTempSpark = new SparklineView(this, 0xFFF59E0B, 100f);
+        LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        tsp.topMargin = dp(6);
+        tempCard.addView(amdTempSpark, tsp);
+        LinearLayout.LayoutParams glp2 = new LinearLayout.LayoutParams(0, dp(148), 1f);
+        glp2.leftMargin = dp(10);
+        tempCard.setLayoutParams(glp2);
+        graphs.addView(tempCard);
+        box.addView(graphs, gap(graphs));
 
         LinearLayout launchTile = tile(0xFFDC2626, 104);
         launchTile.addView(tileLabel("Radeon Software", 19, 0xFFFFFFFF, true));
@@ -1737,7 +1780,7 @@ public class MainActivity extends Activity {
             amdLastSettingsAt = 0;
             if (connected) fetchAmd();
             pingHandler.removeCallbacks(amdLoop);
-            pingHandler.postDelayed(amdLoop, 1000);
+            pingHandler.postDelayed(amdLoop, 500);
         }
         if (tab == 5) {
             if (connected) fetchSystem();
@@ -1831,15 +1874,22 @@ public class MainActivity extends Activity {
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
-            if (conn.getResponseCode() == 200) {
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Connection", "keep-alive");
+            int code = conn.getResponseCode();
+            if (code == 200) {
                 java.io.InputStream in = conn.getInputStream();
                 java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
                 byte[] b = new byte[1024];
                 int n;
                 while ((n = in.read(b)) > 0) bo.write(b, 0, n);
                 in.close();
-                conn.disconnect();
                 return new String(bo.toByteArray(), "UTF-8");
+            }
+            try {
+                java.io.InputStream err = conn.getErrorStream();
+                if (err != null) err.close();
+            } catch (Exception ignored) {
             }
             conn.disconnect();
         } catch (Exception ignored) {
@@ -1881,8 +1931,10 @@ public class MainActivity extends Activity {
     private void applyAmdJson(org.json.JSONObject o) {
         if (paused) return;
         amdLoaded = true;
-        amdTemp = o.has("temperature") && !o.isNull("temperature") ? String.valueOf(o.optInt("temperature")) : "—";
-        amdLoad = o.has("load") && !o.isNull("load") ? String.valueOf(o.optInt("load")) : "—";
+        int tempNum = o.has("temperature") && !o.isNull("temperature") ? o.optInt("temperature") : -1;
+        int loadNum = o.has("load") && !o.isNull("load") ? o.optInt("load") : -1;
+        amdTemp = tempNum >= 0 ? String.valueOf(tempNum) : "—";
+        amdLoad = loadNum >= 0 ? String.valueOf(loadNum) : "—";
         amdClock = o.has("clock") && !o.isNull("clock") ? String.valueOf(o.optInt("clock")) : "—";
         amdMem = o.has("memClock") && !o.isNull("memClock") ? String.valueOf(o.optInt("memClock")) : "—";
         amdVolt = o.has("voltage") && !o.isNull("voltage") ? String.valueOf(o.optInt("voltage")) : "—";
@@ -1893,10 +1945,14 @@ public class MainActivity extends Activity {
         if (amdMemView != null) amdMemView.setText(amdMem);
         if (amdVoltView != null) amdVoltView.setText(amdVolt);
         if (amdFanView != null) amdFanView.setText(amdFan);
+        if (amdLoadSpark != null && loadNum >= 0) amdLoadSpark.addValue(loadNum);
+        if (amdTempSpark != null && tempNum >= 0) amdTempSpark.addValue(tempNum);
+        if (amdLoadGraphVal != null) amdLoadGraphVal.setText(loadNum >= 0 ? loadNum + " %" : "—");
+        if (amdTempGraphVal != null) amdTempGraphVal.setText(tempNum >= 0 ? tempNum + " °C" : "—");
         if (amdUpdatedView != null) {
             String time = String.valueOf(android.text.format.DateFormat.format(
                     "HH:mm:ss", System.currentTimeMillis()));
-            amdUpdatedView.setText("Обновлено в " + time + " · обновляется каждую секунду");
+            amdUpdatedView.setText("LIVE · обновлено в " + time + " · каждые 0,5 с");
         }
     }
 

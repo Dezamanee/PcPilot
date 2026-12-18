@@ -1,6 +1,6 @@
 {
-  "versionCode": 26,
-  "versionName": "1.25",
+  "versionCode": 27,
+  "versionName": "1.26",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Тачпад ускорен: постоянное TCP-соединение (keep-alive) без HTTP-переустановки и склейка движений — меньше задержка курсора."
+  "notes": "Вкладка AMD в реальном времени: опрос раз в 0,5 с, графики загрузки и температуры ГП (как в диспетчере задач)."
 }
