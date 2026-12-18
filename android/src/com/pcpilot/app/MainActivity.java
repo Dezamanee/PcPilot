@@ -271,7 +271,7 @@ public class MainActivity extends Activity {
     private ViewGroup buildNav() {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setPadding(dp(10), dp(8), dp(10), dp(12));
+        nav.setPadding(dp(6), dp(6), dp(6), dp(8));
         nav.setBackgroundColor(0xFF0D1218);
 
         navItems = new TextView[TABS.length];
@@ -280,11 +280,16 @@ public class MainActivity extends Activity {
             TextView item = new TextView(this);
             item.setText(TABS[i]);
             item.setTextSize(10);
-            item.setSingleLine(true);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(0, dp(12), 0, dp(12));
-            item.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            item.setMaxLines(2);
+            item.setPadding(dp(2), dp(2), dp(2), dp(2));
+            item.setClickable(true);
+            item.setFocusable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+            if (i > 0) lp.leftMargin = dp(4);
+            item.setLayoutParams(lp);
+            item.setAutoSizeTextTypeUniformWithConfiguration(7, 11, 1,
+                    android.util.TypedValue.COMPLEX_UNIT_SP);
             item.setOnClickListener(v -> selectTab(index));
             nav.addView(item);
             navItems[i] = item;
@@ -299,7 +304,7 @@ public class MainActivity extends Activity {
             navItems[i].setTextColor(active ? 0xFF062026 : MUTED);
             navItems[i].setTypeface(null, active
                     ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            navItems[i].setBackground(active ? round(ACCENT, 16, 0) : null);
+            navItems[i].setBackground(active ? round(ACCENT, 16, 0) : round(FIELD, 16, STROKE));
         }
         pcStatusView = null;
         updateStatusView = null;
