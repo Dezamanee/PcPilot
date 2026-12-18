@@ -41,13 +41,16 @@ public class MainActivity extends Activity {
     private static final int RED = 0xFFFF6B6B;
 
     private static final String[] TABS = {"Звук", "Микрофон", "AMD", "Экран", "Тачпад", "Система", "Настройки"};
+    private static final String[] TILE_SUBS = {"Громкость и без звука", "Микрофон ПК", "Температура и настройки", "Трансляция и OBS", "Управление курсором", "ЦП, ОЗУ, процессы", "Подключение к ПК"};
+    private static final int[] TILE_COLORS = {0xFF2563EB, 0xFF7C3AED, 0xFFDC2626, 0xFF0F766E, 0xFFDB2777, 0xFF334155, 0xFF0D9488};
+    private static final int HOME_TAB = -1;
     private static final int REQUEST_SCREEN = 4242;
 
     private SharedPreferences prefs;
     private FrameLayout content;
-    private TextView[] navItems;
     private TextView statusPill;
-    private int tab = 0;
+    private TextView backBtn;
+    private int tab = HOME_TAB;
 
     private String host;
     private int port;
@@ -221,13 +224,20 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(content);
 
-        root.addView(buildNav());
-
         setContentView(root);
 
-        selectTab(0);
+        selectTab(HOME_TAB);
         if (!host.isEmpty()) ping();
         checkForUpdate();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (tab != HOME_TAB) {
+            selectTab(HOME_TAB);
+        } else {
+            super.onBackPressed();
+        }
     }
 
     private ViewGroup buildHeader() {
@@ -235,6 +245,15 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(20), dp(18), dp(20), dp(10));
+
+        backBtn = new TextView(this);
+        backBtn.setText("‹ Назад");
+        backBtn.setTextSize(14);
+        backBtn.setTextColor(ACCENT);
+        backBtn.setPadding(0, dp(6), dp(12), dp(6));
+        backBtn.setVisibility(View.GONE);
+        backBtn.setOnClickListener(v -> selectTab(HOME_TAB));
+        header.addView(backBtn);
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
@@ -246,6 +265,7 @@ public class MainActivity extends Activity {
         title.setTextSize(24);
         title.setTextColor(TEXT);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setOnClickListener(v -> selectTab(HOME_TAB));
         titles.addView(title);
 
         TextView sub = new TextView(this);
@@ -268,44 +288,67 @@ public class MainActivity extends Activity {
         return header;
     }
 
-    private ViewGroup buildNav() {
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setPadding(dp(6), dp(6), dp(6), dp(8));
-        nav.setBackgroundColor(0xFF0D1218);
+    private View homeTab() {
+        LinearLayout box = column();
+        box.setPadding(dp(14), dp(8), dp(14), dp(16));
 
-        navItems = new TextView[TABS.length];
-        for (int i = 0; i < TABS.length; i++) {
-            final int index = i;
-            TextView item = new TextView(this);
-            item.setText(TABS[i]);
-            item.setTextSize(10);
-            item.setGravity(Gravity.CENTER);
-            item.setMaxLines(2);
-            item.setPadding(dp(2), dp(2), dp(2), dp(2));
-            item.setClickable(true);
-            item.setFocusable(true);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
-            if (i > 0) lp.leftMargin = dp(4);
-            item.setLayoutParams(lp);
-            item.setAutoSizeTextTypeUniformWithConfiguration(7, 11, 1,
-                    android.util.TypedValue.COMPLEX_UNIT_SP);
-            item.setOnClickListener(v -> selectTab(index));
-            nav.addView(item);
-            navItems[i] = item;
+        int size = homeTileSizePx();
+        for (int i = 0; i < TABS.length; i += 2) {
+            LinearLayout row = rowBox();
+            row.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.addView(homeTile(i, size));
+            if (i + 1 < TABS.length) {
+                View t2 = homeTile(i + 1, size);
+                LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(size, size);
+                lp2.leftMargin = dp(12);
+                t2.setLayoutParams(lp2);
+                row.addView(t2);
+            } else {
+                View fill = new View(this);
+                LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(size, size);
+                flp.leftMargin = dp(12);
+                fill.setLayoutParams(flp);
+                row.addView(fill);
+            }
+            if (i > 0) box.addView(row, gap(row));
+            else box.addView(row);
         }
-        return nav;
+        return wrapScroll(box);
+    }
+
+    private int homeTileSizePx() {
+        int w = getResources().getDisplayMetrics().widthPixels;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        int avail = Math.min(w, h) - dp(28) - dp(12);
+        int size = avail / 2;
+        return Math.max(dp(110), Math.min(size, dp(210)));
+    }
+
+    private View homeTile(final int index, int sizePx) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setPadding(dp(14), dp(14), dp(14), dp(14));
+        t.setBackground(round(TILE_COLORS[index], 26, 0));
+        t.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+        t.setClickable(true);
+
+        View spacer = new View(this);
+        t.addView(spacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        t.addView(tileLabel(TABS[index], 21, 0xFFFFFFFF, true));
+        TextView sub = tileLabel(TILE_SUBS[index], 11, 0xDDFFFFFF, false);
+        sub.setMaxLines(2);
+        t.addView(sub);
+
+        t.setOnClickListener(v -> selectTab(index));
+        return t;
     }
 
     private void selectTab(int index) {
         tab = index;
-        for (int i = 0; i < navItems.length; i++) {
-            boolean active = i == index;
-            navItems[i].setTextColor(active ? 0xFF062026 : MUTED);
-            navItems[i].setTypeface(null, active
-                    ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            navItems[i].setBackground(active ? round(ACCENT, 16, 0) : round(FIELD, 16, STROKE));
-        }
+        if (backBtn != null) backBtn.setVisibility(index == HOME_TAB ? View.GONE : View.VISIBLE);
         pcStatusView = null;
         updateStatusView = null;
         updateButton = null;
@@ -365,12 +408,13 @@ public class MainActivity extends Activity {
             touchpadView = null;
         }
         content.removeAllViews();
-        content.addView(tab == 0 ? soundTab()
-                : tab == 1 ? micTab()
-                : tab == 2 ? amdTab()
-                : tab == 3 ? screenTab()
-                : tab == 4 ? touchpadTab()
-                : tab == 5 ? systemTab()
+        content.addView(index == HOME_TAB ? homeTab()
+                : index == 0 ? soundTab()
+                : index == 1 ? micTab()
+                : index == 2 ? amdTab()
+                : index == 3 ? screenTab()
+                : index == 4 ? touchpadTab()
+                : index == 5 ? systemTab()
                 : settingsTab());
         if (index == 2) {
             amdLastSettingsAt = 0;
