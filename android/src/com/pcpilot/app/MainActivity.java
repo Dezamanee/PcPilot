@@ -1154,26 +1154,227 @@ public class MainActivity extends Activity {
     }
 
     // ---------- вкладка Тачпад ----------
-    private void sendMousePath(final String path) {
-        final String h = host;
-        final int p = port;
-        if (h.isEmpty() || paused || !connected) return;
-        if (mouseHandler == null) {
-            android.os.HandlerThread t = new android.os.HandlerThread("PcPilotMouse");
-            t.start();
-            mouseHandler = new android.os.Handler(t.getLooper());
+    private final Object mouseLock = new Object();
+    private java.net.Socket mouseSock;
+    private java.io.OutputStream mouseOut;
+    private java.io.InputStream mouseIn;
+    private String mouseSockHost = "";
+    private int mouseSockPort = 0;
+    private int mouseDx = 0;
+    private int mouseDy = 0;
+    private int mouseScroll = 0;
+    private boolean mouseWorkerRunning = false;
+    private final java.util.ArrayDeque<String> mouseClicks = new java.util.ArrayDeque<>();
+
+    private void closeMouseSocket() {
+        synchronized (mouseLock) {
+            try { if (mouseSock != null) mouseSock.close(); } catch (Exception ignored) { }
+            mouseSock = null;
+            mouseOut = null;
+            mouseIn = null;
+            mouseSockHost = "";
+            mouseSockPort = 0;
         }
-        mouseHandler.post(() -> {
+    }
+
+    private boolean ensureMouseSocket(String h, int p) {
+        synchronized (mouseLock) {
+            if (mouseSock != null && mouseSock.isConnected() && !mouseSock.isClosed()
+                    && h.equals(mouseSockHost) && p == mouseSockPort) {
+                return true;
+            }
+            try { if (mouseSock != null) mouseSock.close(); } catch (Exception ignored) { }
+            mouseSock = null;
             try {
-                URL url = new URL("http://" + h + ":" + p + path);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(1500);
-                conn.setReadTimeout(1500);
-                conn.getResponseCode();
-                conn.disconnect();
+                java.net.Socket s = new java.net.Socket();
+                s.setTcpNoDelay(true);
+                s.setSoTimeout(1500);
+                s.connect(new java.net.InetSocketAddress(h, p), 1500);
+                mouseSock = s;
+                mouseOut = s.getOutputStream();
+                mouseIn = s.getInputStream();
+                mouseSockHost = h;
+                mouseSockPort = p;
+                return true;
+            } catch (Exception e) {
+                mouseSock = null;
+                mouseOut = null;
+                mouseIn = null;
+                return false;
+            }
+        }
+    }
+
+    private boolean mouseRequest(String h, int p, String path, String method) {
+        if (!ensureMouseSocket(h, p)) return false;
+        try {
+            String req = method + " " + path + " HTTP/1.1\r\nHost: " + h + ":" + p
+                    + "\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n";
+            synchronized (mouseLock) {
+                if (mouseOut == null) return false;
+                mouseOut.write(req.getBytes("US-ASCII"));
+                mouseOut.flush();
+                int contentLength = -1;
+                while (true) {
+                    String line = readLine(mouseIn);
+                    if (line == null) throw new java.io.IOException("closed");
+                    if (line.isEmpty()) break;
+                    String lower = line.toLowerCase();
+                    if (lower.startsWith("content-length:")) {
+                        contentLength = Integer.parseInt(line.substring(15).trim());
+                    }
+                }
+                if (contentLength > 0) {
+                    int left = contentLength;
+                    byte[] buf = new byte[512];
+                    while (left > 0) {
+                        int n = mouseIn.read(buf, 0, Math.min(buf.length, left));
+                        if (n <= 0) throw new java.io.IOException("eof");
+                        left -= n;
+                    }
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            synchronized (mouseLock) {
+                try { if (mouseSock != null) mouseSock.close(); } catch (Exception ignored) { }
+                mouseSock = null;
+                mouseOut = null;
+                mouseIn = null;
+                mouseSockHost = "";
+                mouseSockPort = 0;
+            }
+            return false;
+        }
+    }
+
+    private static String readLine(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream sb = new java.io.ByteArrayOutputStream();
+        int b;
+        while (true) {
+            b = in.read();
+            if (b < 0) return null;
+            if (b == '\n') break;
+            if (b != '\r') sb.write(b);
+            if (sb.size() > 4096) return null;
+        }
+        return new String(sb.toByteArray(), "US-ASCII");
+    }
+
+    private void ensureMouseWorker() {
+        synchronized (mouseLock) {
+            if (mouseWorkerRunning) return;
+            mouseWorkerRunning = true;
+        }
+        new Thread(this::mouseWorker, "PcPilotMouse").start();
+    }
+
+    private void mouseWorker() {
+        while (true) {
+            String h;
+            int p;
+            String path = null;
+            synchronized (mouseLock) {
+                if (paused || !connected || host.isEmpty()) {
+                    mouseWorkerRunning = false;
+                    mouseDx = 0;
+                    mouseDy = 0;
+                    mouseScroll = 0;
+                    mouseClicks.clear();
+                    closeMouseSocket();
+                    return;
+                }
+                if (mouseDx == 0 && mouseDy == 0 && mouseScroll == 0 && mouseClicks.isEmpty()) {
+                    mouseWorkerRunning = false;
+                    return;
+                }
+                h = host;
+                p = port;
+                if (mouseDx != 0 || mouseDy != 0) {
+                    path = "/api/mouse/move?dx=" + mouseDx + "&dy=" + mouseDy;
+                    mouseDx = 0;
+                    mouseDy = 0;
+                } else if (mouseScroll != 0) {
+                    path = "/api/mouse/scroll?delta=" + mouseScroll;
+                    mouseScroll = 0;
+                } else {
+                    path = mouseClicks.pollFirst();
+                }
+            }
+            if (path == null) continue;
+            if (!mouseRequest(h, p, path, "GET")) {
+                sleepQuiet(25);
+                mouseRequest(h, p, path, "GET");
+            }
+        }
+    }
+
+    private static void sleepQuiet(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException ignored) { }
+    }
+
+    private void mouseMove(int dx, int dy) {
+        if (dx == 0 && dy == 0) return;
+        synchronized (mouseLock) {
+            mouseDx += dx;
+            mouseDy += dy;
+        }
+        ensureMouseWorker();
+    }
+
+    private void mouseScroll(int delta) {
+        if (delta == 0) return;
+        synchronized (mouseLock) {
+            mouseScroll += delta;
+        }
+        ensureMouseWorker();
+    }
+
+    private void mouseClickPath(String path) {
+        if (host.isEmpty() || paused || !connected) return;
+        synchronized (mouseLock) {
+            if (mouseClicks.size() > 60) mouseClicks.clear();
+            mouseClicks.addLast(path);
+        }
+        ensureMouseWorker();
+    }
+
+    private void sendMousePath(final String path) {
+        if (path == null) return;
+        if (path.contains("/api/mouse/move")) {
+            int dx = 0, dy = 0;
+            try {
+                int q = path.indexOf('?');
+                if (q >= 0) {
+                    for (String kv : path.substring(q + 1).split("&")) {
+                        String[] a = kv.split("=");
+                        if (a.length == 2) {
+                            if (a[0].equals("dx")) dx = Integer.parseInt(a[1]);
+                            else if (a[0].equals("dy")) dy = Integer.parseInt(a[1]);
+                        }
+                    }
+                }
             } catch (Exception ignored) {
             }
-        });
+            mouseMove(dx, dy);
+            return;
+        }
+        if (path.contains("/api/mouse/scroll")) {
+            int delta = 0;
+            try {
+                int q = path.indexOf('?');
+                if (q >= 0) {
+                    for (String kv : path.substring(q + 1).split("&")) {
+                        String[] a = kv.split("=");
+                        if (a.length == 2 && a[0].equals("delta")) delta = Integer.parseInt(a[1]);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            mouseScroll(delta);
+            return;
+        }
+        mouseClickPath(path);
     }
 
     private View touchpadTab() {

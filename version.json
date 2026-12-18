@@ -1,6 +1,6 @@
 {
-  "versionCode": 25,
-  "versionName": "1.24",
+  "versionCode": 26,
+  "versionName": "1.25",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Вкладка «Система» теперь обновляет ЦП/ОЗУ/GPU/диск/сеть и список процессов каждую секунду с отметкой времени; строки процессов обновляются без пересоздания списка."
+  "notes": "Тачпад ускорен: постоянное TCP-соединение (keep-alive) без HTTP-переустановки и склейка движений — меньше задержка курсора."
 }
