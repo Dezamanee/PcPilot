@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
     private TextView amdAcousticVal;
     private TextView amdFreeSyncVal;
     private long lastVolSendAt = 0;
+    private long lastUserAudioChangeAt = 0;
     private int volSendScheduled = -1;
     private final Runnable volSendTask = new Runnable() {
         public void run() {
@@ -450,6 +451,7 @@ public class MainActivity extends Activity {
                 pctText.setText(p + "%");
                 prefs.edit().putInt("vol", p).apply();
                 if (fromUser) {
+                    lastUserAudioChangeAt = System.currentTimeMillis();
                     pcVol = p;
                     sendVolumeLive();
                 }
@@ -459,6 +461,7 @@ public class MainActivity extends Activity {
             }
             public void onStopTrackingTouch(SeekBar s) {
                 volDragging = false;
+                lastUserAudioChangeAt = System.currentTimeMillis();
                 pcVol = s.getProgress();
                 if (volSendScheduled >= 0) {
                     pingHandler.removeCallbacks(volSendTask);
@@ -477,6 +480,7 @@ public class MainActivity extends Activity {
         muteTile.addView(tileLabel(mute ? "нажмите, чтобы включить" : "нажмите, чтобы заглушить", 11, 0xCCFFFFFF, false));
         muteTile.setOnClickListener(v -> {
             boolean nowMute = !(audioLoaded ? pcMuted : prefs.getBoolean("mute", false));
+            lastUserAudioChangeAt = System.currentTimeMillis();
             pcMuted = nowMute;
             audioLoaded = true;
             prefs.edit().putBoolean("mute", nowMute).apply();
@@ -523,6 +527,7 @@ public class MainActivity extends Activity {
                 pctText.setText(p + "%");
                 prefs.edit().putInt("mic", p).apply();
                 if (fromUser) {
+                    lastUserAudioChangeAt = System.currentTimeMillis();
                     pcMic = p;
                     sendMicLive();
                 }
@@ -532,6 +537,7 @@ public class MainActivity extends Activity {
             }
             public void onStopTrackingTouch(SeekBar s) {
                 micDragging = false;
+                lastUserAudioChangeAt = System.currentTimeMillis();
                 pcMic = s.getProgress();
                 if (micSendScheduled >= 0) {
                     pingHandler.removeCallbacks(micSendTask);
@@ -550,6 +556,7 @@ public class MainActivity extends Activity {
         toggleTile.addView(tileLabel("нажмите, чтобы переключить", 11, 0xCCFFFFFF, false));
         toggleTile.setOnClickListener(v -> {
             boolean nowMute = !(audioLoaded ? pcMicMuted : prefs.getBoolean("micmute", false));
+            lastUserAudioChangeAt = System.currentTimeMillis();
             pcMicMuted = nowMute;
             audioLoaded = true;
             prefs.edit().putBoolean("micmute", nowMute).apply();
@@ -2285,6 +2292,7 @@ public class MainActivity extends Activity {
         final String h = host;
         final int p = port;
         if (h.isEmpty() || paused || !connected) return;
+        final long startedAt = System.currentTimeMillis();
         new Thread(() -> {
             try {
                 URL url = Net.makeUrl(h, p, "/api/audio", token);
@@ -2299,7 +2307,7 @@ public class MainActivity extends Activity {
                     while ((n = in.read(b)) > 0) bo.write(b, 0, n);
                     in.close();
                     final org.json.JSONObject o = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
-                    runOnUiThread(() -> applyAudioJson(o));
+                    runOnUiThread(() -> applyAudioJson(o, startedAt));
                 }
                 conn.disconnect();
             } catch (Exception ignored) {
@@ -2307,13 +2315,42 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private final java.util.concurrent.ExecutorService audioExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.LinkedHashMap<String, String> audioPending = new java.util.LinkedHashMap<>();
+    private final Object audioLock = new Object();
+    private boolean audioWorkerRunning = false;
+
     private void sendCommand(final String path) {
         final String h = host;
         final int p = port;
         if (h.isEmpty() || paused) return;
-        new Thread(() -> {
+        final int q = path.indexOf('?');
+        final String key = q >= 0 ? path.substring(0, q) : path;
+        synchronized (audioLock) {
+            audioPending.remove(key);
+            audioPending.put(key, path);
+            if (audioWorkerRunning) return;
+            audioWorkerRunning = true;
+        }
+        final String ah = h; final int ap = p; final String at = token; audioExec.execute(() -> audioWorkerLoop(ah, ap, at));
+    }
+
+    private void audioWorkerLoop(String ah, int ap, String at) {
+        while (true) {
+            String item;
+            synchronized (audioLock) {
+                if (audioPending.isEmpty()) {
+                    audioWorkerRunning = false;
+                    return;
+                }
+                java.util.Iterator<java.util.Map.Entry<String, String>> it = audioPending.entrySet().iterator();
+                java.util.Map.Entry<String, String> e = it.next();
+                item = e.getValue();
+                it.remove();
+            }
             try {
-                URL url = Net.makeUrl(h, p, path, token);
+                URL url = Net.makeUrl(ah, ap, item, at);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2000);
                 conn.setReadTimeout(2000);
@@ -2324,17 +2361,16 @@ public class MainActivity extends Activity {
                     int n;
                     while ((n = in.read(b)) > 0) bo.write(b, 0, n);
                     in.close();
-                    final org.json.JSONObject o = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
-                    runOnUiThread(() -> applyAudioJson(o));
                 }
                 conn.disconnect();
             } catch (Exception ignored) {
             }
-        }).start();
+        }
     }
 
-    private void applyAudioJson(org.json.JSONObject o) {
+    private void applyAudioJson(org.json.JSONObject o, long requestStartedAt) {
         if (paused) return;
+        if (requestStartedAt <= lastUserAudioChangeAt + 400) return;
         int v = o.optInt("volume", -1);
         int mi = o.optInt("mic", -1);
         boolean m = o.optBoolean("muted", pcMuted);
