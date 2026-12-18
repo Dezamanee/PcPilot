@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
 
     private String host;
     private int port;
+    private String token = "";
     private boolean connected = false;
     private boolean paused = false;
 
@@ -206,6 +207,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("pcpilot", MODE_PRIVATE);
         host = prefs.getString("host", "");
         port = prefs.getInt("port", 8081);
+        token = prefs.getString("token", "");
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -699,6 +701,7 @@ public class MainActivity extends Activity {
             svc.putExtra("data", data);
             svc.putExtra("host", host);
             svc.putExtra("port", port);
+            svc.putExtra("token", token);
             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
             else startService(svc);
             Toast.makeText(this, "Трансляция экрана запускается…", Toast.LENGTH_SHORT).show();
@@ -1023,7 +1026,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String data = null;
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/system");
+                URL url = Net.makeUrl(h, p, "/api/system", token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(4000);
@@ -1200,7 +1203,7 @@ public class MainActivity extends Activity {
         procIconHandler.post(() -> {
             android.graphics.Bitmap bmp = null;
             try {
-                URL url = new URL("http://" + host + ":" + port + "/api/process/icon?key=" + key);
+                URL url = Net.makeUrl(host, port, "/api/process/icon?key=" + key, token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2500);
                 conn.setReadTimeout(3000);
@@ -1253,7 +1256,7 @@ public class MainActivity extends Activity {
             boolean ok = false;
             String err = "";
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/process/kill?pid=" + pid);
+                URL url = Net.makeUrl(h, p, "/api/process/kill?pid=" + pid, token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(5000);
@@ -1342,7 +1345,12 @@ public class MainActivity extends Activity {
     private boolean mouseRequest(String h, int p, String path, String method) {
         if (!ensureMouseSocket(h, p)) return false;
         try {
-            String req = method + " " + path + " HTTP/1.1\r\nHost: " + h + ":" + p
+            String fullPath = path;
+            if (token != null && !token.isEmpty()) {
+                fullPath = path + (path.indexOf('?') >= 0 ? "&" : "?") + "token="
+                        + java.net.URLEncoder.encode(token);
+            }
+            String req = method + " " + fullPath + " HTTP/1.1\r\nHost: " + h + ":" + p
                     + "\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n";
             synchronized (mouseLock) {
                 if (mouseOut == null) return false;
@@ -1583,9 +1591,9 @@ public class MainActivity extends Activity {
         LinearLayout card = makeCard();
         card.addView(titleText("Компьютер"));
 
-        card.addView(fieldLabel("IP-адрес ПК", dp(12)));
+        card.addView(fieldLabel("IP-адрес ПК или DDNS-домен", dp(12)));
         final EditText ip = new EditText(this);
-        ip.setHint("192.168.1.10");
+        ip.setHint("192.168.1.10 или mypc.duckdns.org");
         ip.setText(host);
         ip.setHintTextColor(FAINT);
         ip.setTextColor(TEXT);
@@ -1609,6 +1617,19 @@ public class MainActivity extends Activity {
         portInput.setBackground(round(FIELD, 10, STROKE));
         portInput.setPadding(dp(12), dp(10), dp(12), dp(10));
         card.addView(portInput);
+
+        card.addView(fieldLabel("Токен доступа (для мобильной сети)", dp(12)));
+        final EditText tokenInput = new EditText(this);
+        tokenInput.setHint("оставьте пустым для Wi-Fi");
+        tokenInput.setText(token);
+        tokenInput.setHintTextColor(FAINT);
+        tokenInput.setTextColor(TEXT);
+        tokenInput.setTextSize(15);
+        tokenInput.setSingleLine(true);
+        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        tokenInput.setBackground(round(FIELD, 10, STROKE));
+        tokenInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.addView(tokenInput);
 
         Button find = new Button(this);
         find.setAllCaps(false);
@@ -1635,9 +1656,11 @@ public class MainActivity extends Activity {
                     }
                     host = f.host;
                     port = f.port;
+                    token = "";
                     ip.setText(host);
                     portInput.setText(String.valueOf(port));
-                    prefs.edit().putString("host", host).putInt("port", port).apply();
+                    tokenInput.setText(token);
+                    prefs.edit().putString("host", host).putInt("port", port).putString("token", token).apply();
                     paused = false;
                     connected = false;
                     pcName = f.name;
@@ -1698,7 +1721,8 @@ public class MainActivity extends Activity {
             } catch (NumberFormatException e) {
                 port = 8081;
             }
-            prefs.edit().putString("host", host).putInt("port", port).apply();
+            token = tokenInput.getText().toString().trim();
+            prefs.edit().putString("host", host).putInt("port", port).putString("token", token).apply();
             paused = false;
             connected = false;
             refresh.run();
@@ -1906,10 +1930,12 @@ public class MainActivity extends Activity {
     private void ping() {
         final String h = host;
         final int p = port;
+        final String tk = token;
         if (h.isEmpty() || paused) return;
         new Thread(() -> {
             boolean ok = false;
             String name = "";
+            String serverToken = "";
             try {
                 String model = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL;
                 String appVer = "";
@@ -1917,9 +1943,9 @@ public class MainActivity extends Activity {
                     appVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 } catch (Exception ignored) {
                 }
-                URL url = new URL("http://" + h + ":" + p + "/api/info?client=phone&device="
+                URL url = Net.makeUrl(h, p, "/api/info?client=phone&device="
                         + java.net.URLEncoder.encode(model, "UTF-8")
-                        + "&ver=" + java.net.URLEncoder.encode(appVer == null ? "" : appVer, "UTF-8"));
+                        + "&ver=" + java.net.URLEncoder.encode(appVer == null ? "" : appVer, "UTF-8"), tk);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2000);
                 conn.setReadTimeout(2000);
@@ -1936,6 +1962,7 @@ public class MainActivity extends Activity {
                         org.json.JSONObject o = new org.json.JSONObject(
                                 new String(bo.toByteArray(), "UTF-8"));
                         name = o.optString("name", "");
+                        serverToken = o.optString("token", "");
                     } catch (Exception ignored) {
                     }
                 }
@@ -1944,10 +1971,15 @@ public class MainActivity extends Activity {
             }
             final boolean result = ok;
             final String pc = name;
+            final String tkResp = serverToken;
             runOnUiThread(() -> {
                 if (paused) return;
                 connected = result;
                 if (result) pcName = pc;
+                if (result && tkResp != null && !tkResp.isEmpty() && !tkResp.equals(token)) {
+                    token = tkResp;
+                    prefs.edit().putString("token", token).apply();
+                }
                 setPill(result ? "на связи" : "не подключено",
                         result ? GREEN : MUTED);
                 if (pcStatusView != null) pcStatusView.setText(connectionLine());
@@ -1961,7 +1993,7 @@ public class MainActivity extends Activity {
     // ---------- AMD ----------
     private String httpGetAmd(String path, int timeoutMs) {
         try {
-            URL url = new URL("http://" + host + ":" + port + path);
+            URL url = Net.makeUrl(host, port, path, token);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
@@ -2196,7 +2228,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String resp = null;
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/amd/set?key=" + key + "&value=" + value);
+                URL url = Net.makeUrl(h, p, "/api/amd/set?key=" + key + "&value=" + value, token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(4000);
                 conn.setReadTimeout(6000);
@@ -2233,7 +2265,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             int code = 0;
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/amd/launch");
+                URL url = Net.makeUrl(h, p, "/api/amd/launch", token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(3000);
@@ -2255,7 +2287,7 @@ public class MainActivity extends Activity {
         if (h.isEmpty() || paused || !connected) return;
         new Thread(() -> {
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/audio");
+                URL url = Net.makeUrl(h, p, "/api/audio", token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2000);
                 conn.setReadTimeout(2000);
@@ -2281,7 +2313,7 @@ public class MainActivity extends Activity {
         if (h.isEmpty() || paused) return;
         new Thread(() -> {
             try {
-                URL url = new URL("http://" + h + ":" + p + path);
+                URL url = Net.makeUrl(h, p, path, token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2000);
                 conn.setReadTimeout(2000);
@@ -2423,8 +2455,8 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 String model = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL;
-                URL url = new URL("http://" + h + ":" + p + "/api/disconnect?client=phone&device="
-                        + java.net.URLEncoder.encode(model, "UTF-8"));
+                URL url = Net.makeUrl(h, p, "/api/disconnect?client=phone&device="
+                        + java.net.URLEncoder.encode(model, "UTF-8"), token);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(1500);
                 conn.setReadTimeout(1500);

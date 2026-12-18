@@ -62,6 +62,23 @@ internal sealed class TrayContext : ApplicationContext
         };
         menu.Items.Add(copy);
 
+        var copyToken = new ToolStripMenuItem("Копировать токен доступа");
+        copyToken.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(AuthToken.Token); } catch { }
+            _icon.ShowBalloonTip(2000, "PcPilot", "Токен доступа скопирован в буфер обмена", ToolTipIcon.Info);
+        };
+        menu.Items.Add(copyToken);
+
+        var newToken = new ToolStripMenuItem("Новый токен доступа");
+        newToken.Click += (_, _) =>
+        {
+            string t = AuthToken.Regenerate();
+            try { Clipboard.SetText(t); } catch { }
+            _icon.ShowBalloonTip(2500, "PcPilot", "Создан новый токен (скопирован в буфер обмена)", ToolTipIcon.Info);
+        };
+        menu.Items.Add(newToken);
+
         var exit = new ToolStripMenuItem("Выход");
         exit.Click += (_, _) => ExitApp();
         menu.Items.Add(exit);
@@ -74,7 +91,8 @@ internal sealed class TrayContext : ApplicationContext
             ContextMenuStrip = menu
         };
         _icon.DoubleClick += (_, _) => MessageBox.Show(
-            "PcPilot Server\nАдрес для подключения в приложении: " + NetInfo.PrimaryUrl,
+            "PcPilot Server\nАдрес для подключения в приложении: " + NetInfo.PrimaryUrl
+            + "\nТокен доступа (для мобильной сети): " + AuthToken.Token,
             "PcPilot", MessageBoxButtons.OK, MessageBoxIcon.Information);
         _icon.ShowBalloonTip(3000, "PcPilot Server",
             "Запущен. Подключение: " + NetInfo.PrimaryUrl, ToolTipIcon.Info);

@@ -63,6 +63,41 @@ internal sealed class HttpServer : IDisposable
         return query.TryGetValue(key, out var value) && int.TryParse(value, out var parsed) ? parsed : 0;
     }
 
+    private static bool IsLocalClient(TcpClient client)
+    {
+        try
+        {
+            var remote = client.Client.RemoteEndPoint as System.Net.IPEndPoint;
+            if (remote == null) return false;
+            var addr = remote.Address;
+            if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
+            if (System.Net.IPAddress.IsLoopback(addr)) return true;
+            byte[] b = addr.GetAddressBytes();
+            if (b.Length == 4)
+            {
+                if (b[0] == 10) return true;
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+                if (b[0] == 192 && b[1] == 168) return true;
+                if (b[0] == 169 && b[1] == 254) return true;
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
+                return false;
+            }
+            if (addr.IsIPv6LinkLocal || addr.IsIPv6SiteLocal) return true;
+            return (b[0] & 0xFE) == 0xFC;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsAuthorized(Dictionary<string, string> query)
+    {
+        if (query.TryGetValue("token", out var token) && AuthToken.Check(token)) return true;
+        if (query.TryGetValue("key", out var key) && AuthToken.Check(key)) return true;
+        return false;
+    }
+
     private object AmdObject()
     {
         var s = _amd.GetState();
@@ -141,6 +176,14 @@ internal sealed class HttpServer : IDisposable
                 int status = 200;
                 bool responseSent = false;
                 bool closeAfter = closeRequested;
+                if (!IsLocalClient(client) && path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
+                    && !IsAuthorized(query))
+                {
+                    body = JsonSerializer.SerializeToUtf8Bytes(new { error = "unauthorized" }, JsonOpts);
+                    await WriteResponseAsync(stream, 401, "application/json; charset=utf-8", body, null, !closeRequested);
+                    if (closeRequested) break;
+                    continue;
+                }
                 object phoneState = new
                 {
                     online = _presence.Online,
@@ -172,7 +215,9 @@ internal sealed class HttpServer : IDisposable
                             port = Port,
                             os = RuntimeInformation.OSDescription,
                             addresses = NetInfo.AllAddresses(),
-                            phone = phoneState
+                            phone = phoneState,
+                            local = IsLocalClient(client),
+                            token = IsLocalClient(client) ? AuthToken.Token : null
                         }, JsonOpts);
                         break;
                     case "/api/state":

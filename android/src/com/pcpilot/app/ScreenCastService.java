@@ -57,6 +57,7 @@ public class ScreenCastService extends Service {
     private boolean pendingReady = false;
     private volatile String host = "";
     private volatile int port = 8081;
+    private volatile String token = "";
     private volatile long lastSend = 0;
     private volatile boolean sendErrorReported = false;
     private volatile boolean userStopped = false;
@@ -85,8 +86,10 @@ public class ScreenCastService extends Service {
         Intent data = intent.getParcelableExtra("data");
         String h = intent.getStringExtra("host");
         int p = intent.getIntExtra("port", 8081);
+        String tk = intent.getStringExtra("token");
         host = h == null ? "" : h;
         port = p;
+        token = tk == null ? "" : tk;
         if (data == null || host.isEmpty()) {
             report("ошибка: нет разрешения на захват экрана (data=null)");
             stopSelf();
@@ -154,8 +157,8 @@ public class ScreenCastService extends Service {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/screen/report?msg="
-                        + java.net.URLEncoder.encode(msg == null ? "" : msg, "UTF-8"));
+                URL url = Net.makeUrl(h, p, "/api/screen/report?msg="
+                        + java.net.URLEncoder.encode(msg == null ? "" : msg, "UTF-8"), token);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(1500);
                 conn.setReadTimeout(1500);
@@ -238,7 +241,7 @@ public class ScreenCastService extends Service {
     private void sendHeartbeat() {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL("http://" + host + ":" + port + "/api/screen/ping");
+            URL url = Net.makeUrl(host, port, "/api/screen/ping", token);
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(1500);
             conn.setReadTimeout(1500);
@@ -343,7 +346,7 @@ public class ScreenCastService extends Service {
     private void sendFrame(byte[] jpeg) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL("http://" + host + ":" + port + "/api/screen/frame");
+            URL url = Net.makeUrl(host, port, "/api/screen/frame", token);
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(1500);
             conn.setReadTimeout(1500);
@@ -420,7 +423,7 @@ public class ScreenCastService extends Service {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
-                URL url = new URL("http://" + h + ":" + p + "/api/screen/stop");
+                URL url = Net.makeUrl(h, p, "/api/screen/stop", token);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(1500);
                 conn.setReadTimeout(1500);
