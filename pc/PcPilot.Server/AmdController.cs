@@ -53,7 +53,7 @@ internal sealed class AmdFanInfo
 {
     public int Rpm { get; set; }
     public int Percent { get; set; }
-    public int TargetRpm { get; set; }
+    public int Value { get; set; }
     public int TargetTemp { get; set; }
     public int TargetTempMin { get; set; }
     public int TargetTempMax { get; set; }
@@ -174,6 +174,17 @@ internal sealed class AmdController
         public int iFlags;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AdlFanSpeedInfo
+    {
+        public int iSize;
+        public int iFlags;
+        public int iMinPercent;
+        public int iMaxPercent;
+        public int iMinRPM;
+        public int iMaxRPM;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
     private struct AdlDisplayInfo
     {
@@ -204,6 +215,15 @@ internal sealed class AmdController
 
     [DllImport("atiadlxx.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int ADL2_Overdrive5_FanSpeed_Get(IntPtr context, int adapterIndex, int thermalControllerIndex, ref AdlFanSpeedValue value);
+
+    [DllImport("atiadlxx.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int ADL2_Overdrive5_FanSpeed_Set(IntPtr context, int adapterIndex, int thermalControllerIndex, ref AdlFanSpeedValue value);
+
+    [DllImport("atiadlxx.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int ADL2_Overdrive5_FanSpeedToDefault_Set(IntPtr context, int adapterIndex, int thermalControllerIndex);
+
+    [DllImport("atiadlxx.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int ADL2_Overdrive5_FanSpeedInfo_Get(IntPtr context, int adapterIndex, int thermalControllerIndex, ref AdlFanSpeedInfo value);
 
     [DllImport("atiadlxx.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int ADL2_OverdriveN_PowerLimit_Get(IntPtr context, int adapterIndex, ref AdlOdnPowerLimit limit);
@@ -428,20 +448,31 @@ internal sealed class AmdController
         }
         if (gotFan)
         {
-            res.Fan.TargetRpm = fan.iTargetFanSpeed;
             res.Fan.TargetTemp = fan.iTargetTemperature;
-            res.Fan.Manual = fan.iMode == ManualMode;
             res.Gpu.Acoustic = fan.iMinPerformanceClock;
         }
-        res.Fan.Min = caps.fanSpeed.iMin;
-        res.Fan.Max = caps.fanSpeed.iMax;
-        res.Fan.Step = Math.Max(1, caps.fanSpeed.iStep);
-        res.Fan.Default = caps.fanSpeed.iDefault;
         res.Fan.TargetTempMin = caps.fanTemperature.iMin;
         res.Fan.TargetTempMax = caps.fanTemperature.iMax;
         res.Gpu.AcousticMin = caps.minimumPerformanceClock.iMin;
         res.Gpu.AcousticMax = caps.minimumPerformanceClock.iMax;
         res.Gpu.AcousticStep = Math.Max(1, caps.minimumPerformanceClock.iStep);
+        res.Fan.Min = 0;
+        res.Fan.Max = 100;
+        res.Fan.Step = 1;
+        res.Fan.Default = 0;
+
+        try
+        {
+            var fsi = new AdlFanSpeedInfo { iSize = Marshal.SizeOf(typeof(AdlFanSpeedInfo)) };
+            if (ADL2_Overdrive5_FanSpeedInfo_Get(ctx, AdapterIndex, 0, ref fsi) == 0)
+            {
+                if (fsi.iMinPercent > 0 && fsi.iMinPercent < 100) res.Fan.Min = fsi.iMinPercent;
+                if (fsi.iMaxPercent >= res.Fan.Min) res.Fan.Max = fsi.iMaxPercent;
+            }
+        }
+        catch
+        {
+        }
 
         try
         {
@@ -450,7 +481,11 @@ internal sealed class AmdController
                 res.Fan.Rpm = fvRpm.iFanSpeed;
             var fvPct = new AdlFanSpeedValue { iSize = Marshal.SizeOf(typeof(AdlFanSpeedValue)), iSpeedType = 1 };
             if (ADL2_Overdrive5_FanSpeed_Get(ctx, AdapterIndex, 0, ref fvPct) == 0 && fvPct.iFanSpeed >= 0)
+            {
                 res.Fan.Percent = fvPct.iFanSpeed;
+                res.Fan.Value = fvPct.iFanSpeed;
+                res.Fan.Manual = (fvPct.iFlags & 1) != 0;
+            }
         }
         catch
         {
@@ -643,24 +678,21 @@ internal sealed class AmdController
             }
             case "fanspeed":
             {
-                if (value < caps.fanSpeed.iMin || value > caps.fanSpeed.iMax)
-                    return $"Вентилятор: допустимо {caps.fanSpeed.iMin}…{caps.fanSpeed.iMax} об/мин";
-                var fan = new AdlOdnFanControl();
-                int rc = ADL2_OverdriveN_FanControl_Get(ctx, AdapterIndex, ref fan);
-                if (rc != 0) return "Не удалось прочитать настройки вентилятора (код " + rc + ")";
-                fan.iMode = ManualMode;
-                fan.iFanControlMode = 1;
-                fan.iTargetFanSpeed = value;
-                rc = ADL2_OverdriveN_FanControl_Set(ctx, AdapterIndex, ref fan);
+                if (value < 0 || value > 100)
+                    return "Скорость вентилятора: допустимо 0…100 %";
+                var fv = new AdlFanSpeedValue
+                {
+                    iSize = Marshal.SizeOf(typeof(AdlFanSpeedValue)),
+                    iSpeedType = 1,
+                    iFanSpeed = value,
+                    iFlags = 1
+                };
+                int rc = ADL2_Overdrive5_FanSpeed_Set(ctx, AdapterIndex, 0, ref fv);
                 return rc == 0 ? null : "AMD отклонила установку скорости вентилятора (код " + rc + ")";
             }
             case "fanauto":
             {
-                var fan = new AdlOdnFanControl();
-                int rc = ADL2_OverdriveN_FanControl_Get(ctx, AdapterIndex, ref fan);
-                if (rc != 0) return "Не удалось прочитать настройки вентилятора (код " + rc + ")";
-                fan.iMode = AutoMode;
-                rc = ADL2_OverdriveN_FanControl_Set(ctx, AdapterIndex, ref fan);
+                int rc = ADL2_Overdrive5_FanSpeedToDefault_Set(ctx, AdapterIndex, 0);
                 return rc == 0 ? null : "AMD отклонила возврат вентилятора в авторежим (код " + rc + ")";
             }
             case "fantemp":

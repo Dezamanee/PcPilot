@@ -1,6 +1,6 @@
 {
-  "versionCode": 17,
-  "versionName": "1.16",
+  "versionCode": 18,
+  "versionName": "1.17",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "AMD: датчики частоты памяти/вентилятора/напряжения, лимит мощности, вентилятор (обороты/авто), целевая и макс. температура, акустический предел, статус FreeSync (без изменения частот); плюс вкладка «Тачпад»."
+  "notes": "Вентилятор AMD теперь реально регулируется: скорость в процентах (0–100 %) и авторежим через Overdrive5 (на RX 590 OverdriveN не применялся)."
 }

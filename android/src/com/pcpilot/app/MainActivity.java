@@ -650,12 +650,12 @@ public class MainActivity extends Activity {
         });
         card.addView(amdPowerSeek);
 
-        amdFanVal = addSliderRow(card, "Обороты вентилятора", "—");
+        amdFanVal = addSliderRow(card, "Скорость вентилятора", "—");
         amdFanSeek = makeSeek(100, 50, ACCENT, 0xFF223044);
         amdFanSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 int val = amdFanMin + p * amdFanStep;
-                if (amdFanVal != null) amdFanVal.setText(val + " об/мин");
+                if (amdFanVal != null) amdFanVal.setText(val + " %");
             }
             public void onStartTrackingTouch(SeekBar s) { amdTouching = true; }
             public void onStopTrackingTouch(SeekBar s) {
@@ -1335,20 +1335,20 @@ public class MainActivity extends Activity {
             }
             org.json.JSONObject fan = o.optJSONObject("fan");
             if (fan != null) {
-                amdFanMin = fan.optInt("min", 576);
-                amdFanMax = fan.optInt("max", 3200);
+                amdFanMin = fan.optInt("min", 0);
+                amdFanMax = fan.optInt("max", 100);
                 amdFanStep = Math.max(1, fan.optInt("step", 1));
                 amdTempMin = fan.optInt("targetTempMin", 35);
                 amdTempMax = fan.optInt("targetTempMax", 85);
                 if (!amdTouching) {
-                    int target = fan.optInt("targetRpm", 0);
+                    int target = fan.optInt("value", fan.optInt("percent", 0));
                     boolean manual = fan.optBoolean("manual", false);
                     int fMax = amdFanMax > amdFanMin ? (amdFanMax - amdFanMin) / amdFanStep : 0;
                     if (amdFanSeek != null) {
                         amdFanSeek.setMax(fMax);
                         amdFanSeek.setProgress(clampInt((target - amdFanMin) / amdFanStep, 0, fMax));
                     }
-                    if (amdFanVal != null) amdFanVal.setText(target + " об/мин" + (manual ? "" : " (авто)"));
+                    if (amdFanVal != null) amdFanVal.setText(target + " %" + (manual ? "" : " (авто)"));
                     int tt = fan.optInt("targetTemp", 75);
                     int tMax = Math.max(1, amdTempMax - amdTempMin);
                     if (amdTempSeek != null) {
