@@ -154,15 +154,17 @@ public class MainActivity extends Activity {
     private TextView pcStatusView;
     private TextView updateStatusView;
     private Button updateButton;
-    private boolean sysRequestRunning = false;
+    private volatile boolean sysRequestRunning = false;
     private TextView sysCpuView;
     private TextView sysRamView;
     private TextView sysGpuView;
     private TextView sysDiskView;
     private TextView sysNetView;
     private TextView sysDetailView;
+    private TextView sysUpdatedView;
     private LinearLayout processListBox;
     private String processListSig = "";
+    private final java.util.List<TextView> procRowSubs = new java.util.ArrayList<>();
     private volatile boolean amdRequestRunning = false;
     private volatile long amdLastSettingsAt = 0;
     private TextView amdUpdatedView;
@@ -178,6 +180,12 @@ public class MainActivity extends Activity {
         public void run() {
             if (tab == 2 && !paused && connected) fetchAmd();
             if (tab == 2) pingHandler.postDelayed(this, 1000);
+        }
+    };
+    private final Runnable sysLoop = new Runnable() {
+        public void run() {
+            if (tab == 5 && !paused && connected) fetchSystem();
+            if (tab == 5) pingHandler.postDelayed(this, 1000);
         }
     };
 
@@ -288,9 +296,12 @@ public class MainActivity extends Activity {
         sysDiskView = null;
         sysNetView = null;
         sysDetailView = null;
+        sysUpdatedView = null;
         processListBox = null;
         processListSig = "";
+        procRowSubs.clear();
         sysRequestRunning = false;
+        pingHandler.removeCallbacks(sysLoop);
         volSeek = null;
         volPct = null;
         micSeek = null;
@@ -342,7 +353,11 @@ public class MainActivity extends Activity {
             refreshScreenUi();
             pingHandler.post(screenUiLoop);
         }
-        if (index == 5 && connected) fetchSystem();
+        if (index == 5) {
+            if (connected) fetchSystem();
+            pingHandler.removeCallbacks(sysLoop);
+            pingHandler.postDelayed(sysLoop, 1000);
+        }
     }
 
     // ---------- плитки (в духе Windows Phone) ----------
@@ -922,6 +937,13 @@ public class MainActivity extends Activity {
         sysDetailView = detail;
         box.addView(detail, gap(detail));
 
+        TextView upd = noteText("Обновление данных…");
+        sysUpdatedView = upd;
+        upd.setOnClickListener(v -> {
+            if (connected) fetchSystem();
+        });
+        box.addView(upd, gap(upd));
+
         LinearLayout card = makeCard();
         card.addView(titleText("Процессы ПК"));
         card.addView(bodyText("Топ процессов по памяти. Нажмите «Завершить», чтобы закрыть процесс на ПК."));
@@ -992,6 +1014,11 @@ public class MainActivity extends Activity {
             sysDetailView.setText("ОЗУ: " + ramUsed + " / " + ramTotal + " МБ  ·  Диск: свободно "
                     + diskFree + " из " + diskTotal + " ГБ");
         }
+        if (sysUpdatedView != null) {
+            String time = String.valueOf(android.text.format.DateFormat.format(
+                    "HH:mm:ss", System.currentTimeMillis()));
+            sysUpdatedView.setText("Обновлено в " + time + " · обновляется каждую секунду");
+        }
 
         org.json.JSONArray procs = o.optJSONArray("processes");
         if (procs != null && processListBox != null) {
@@ -1001,21 +1028,33 @@ public class MainActivity extends Activity {
                 org.json.JSONObject p = procs.optJSONObject(i);
                 if (p == null) continue;
                 list.add(p);
-                sig.append(p.optInt("pid", 0)).append(':')
-                        .append(p.optLong("memMb", 0)).append(':')
-                        .append(p.optInt("cpuPercent", 0)).append(';');
+                sig.append(p.optInt("pid", 0)).append(',');
             }
             String signature = sig.toString();
             if (!signature.equals(processListSig)) {
                 processListSig = signature;
                 rebuildProcessList(list);
+            } else {
+                updateProcessRows(list);
             }
+        }
+    }
+
+    private void updateProcessRows(java.util.List<org.json.JSONObject> list) {
+        int n = Math.min(list.size(), procRowSubs.size());
+        for (int i = 0; i < n; i++) {
+            org.json.JSONObject p = list.get(i);
+            TextView sub = procRowSubs.get(i);
+            if (sub == null) continue;
+            sub.setText("PID " + p.optInt("pid", 0) + " · " + p.optLong("memMb", 0) + " МБ · ЦП "
+                    + p.optInt("cpuPercent", 0) + "%");
         }
     }
 
     private void rebuildProcessList(java.util.List<org.json.JSONObject> list) {
         if (processListBox == null) return;
         processListBox.removeAllViews();
+        procRowSubs.clear();
         if (list.isEmpty()) {
             processListBox.addView(bodyText("Процессы не найдены"));
             return;
@@ -1042,7 +1081,9 @@ public class MainActivity extends Activity {
             TextView nm = tileLabel(name, 15, TEXT, true);
             nm.setSingleLine(true);
             left.addView(nm);
-            left.addView(tileLabel("PID " + pid + " · " + mem + " МБ · ЦП " + cpu + "%", 11, MUTED, false));
+            TextView sub = tileLabel("PID " + pid + " · " + mem + " МБ · ЦП " + cpu + "%", 11, MUTED, false);
+            left.addView(sub);
+            procRowSubs.add(sub);
             row.addView(left);
 
             Button kill = new Button(this);
@@ -1497,6 +1538,11 @@ public class MainActivity extends Activity {
             pingHandler.removeCallbacks(amdLoop);
             pingHandler.postDelayed(amdLoop, 1000);
         }
+        if (tab == 5) {
+            if (connected) fetchSystem();
+            pingHandler.removeCallbacks(sysLoop);
+            pingHandler.postDelayed(sysLoop, 1000);
+        }
         if (System.currentTimeMillis() - updateCheckStartedAt > 45000) checkForUpdate();
         pingHandler.post(pingLoop);
     }
@@ -1507,6 +1553,7 @@ public class MainActivity extends Activity {
         pingHandler.removeCallbacks(pingLoop);
         pingHandler.removeCallbacks(screenUiLoop);
         pingHandler.removeCallbacks(amdLoop);
+        pingHandler.removeCallbacks(sysLoop);
     }
 
     // ---------- связь ----------
@@ -1571,7 +1618,6 @@ public class MainActivity extends Activity {
                 if (pcStatusView != null) pcStatusView.setText(connectionLine());
                 if (result) {
                     fetchAudio();
-                    if (tab == 5) fetchSystem();
                 }
             });
         }).start();
