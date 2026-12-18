@@ -41,6 +41,18 @@ public class SparklineView extends View {
         invalidate();
     }
 
+    public void copyFrom(SparklineView other) {
+        if (other == null) {
+            clearValues();
+            return;
+        }
+        System.arraycopy(other.values, 0, values, 0, MAX_POINTS);
+        count = other.count;
+        head = other.head;
+        maxValue = other.maxValue;
+        invalidate();
+    }
+
     public void addValue(float v) {
         values[head] = v;
         head = (head + 1) % MAX_POINTS;

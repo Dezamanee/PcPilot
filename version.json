@@ -1,6 +1,6 @@
 {
-  "versionCode": 28,
-  "versionName": "1.27",
+  "versionCode": 29,
+  "versionName": "1.28",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Список процессов ПК теперь с иконками приложений (как в диспетчере задач)."
+  "notes": "Графики загрузки и температуры ГП во вкладке AMD можно нажать и раскрыть на весь экран — большой график продолжает обновляться в реальном времени."
 }

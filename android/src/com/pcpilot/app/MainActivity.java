@@ -175,6 +175,10 @@ public class MainActivity extends Activity {
     private SparklineView amdTempSpark;
     private TextView amdLoadGraphVal;
     private TextView amdTempGraphVal;
+    private SparklineView amdDialogSpark;
+    private TextView amdDialogValue;
+    private boolean amdDialogIsTemp;
+    private AlertDialog amdDialog;
     private final android.os.Handler pingHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pingLoop = new Runnable() {
@@ -339,6 +343,12 @@ public class MainActivity extends Activity {
         amdTempSpark = null;
         amdLoadGraphVal = null;
         amdTempGraphVal = null;
+        amdDialogSpark = null;
+        amdDialogValue = null;
+        if (amdDialog != null) {
+            try { amdDialog.dismiss(); } catch (Exception ignored) { }
+            amdDialog = null;
+        }
         amdRequestRunning = false;
         pingHandler.removeCallbacks(screenUiLoop);
         pingHandler.removeCallbacks(amdLoop);
@@ -736,6 +746,7 @@ public class MainActivity extends Activity {
         loadCard.addView(amdLoadSpark, lsp);
         LinearLayout.LayoutParams glp1 = new LinearLayout.LayoutParams(0, dp(148), 1f);
         loadCard.setLayoutParams(glp1);
+        loadCard.setOnClickListener(v -> showAmdGraphDialog(false));
         graphs.addView(loadCard);
 
         LinearLayout tempCard = new LinearLayout(this);
@@ -753,8 +764,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams glp2 = new LinearLayout.LayoutParams(0, dp(148), 1f);
         glp2.leftMargin = dp(10);
         tempCard.setLayoutParams(glp2);
+        tempCard.setOnClickListener(v -> showAmdGraphDialog(true));
         graphs.addView(tempCard);
         box.addView(graphs, gap(graphs));
+
+        TextView graphHint = noteText("Нажмите на график, чтобы раскрыть его");
+        box.addView(graphHint, gap(graphHint));
 
         LinearLayout launchTile = tile(0xFFDC2626, 104);
         launchTile.addView(tileLabel("Radeon Software", 19, 0xFFFFFFFF, true));
@@ -2004,6 +2019,45 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private void showAmdGraphDialog(boolean temp) {
+        SparklineView src = temp ? amdTempSpark : amdLoadSpark;
+        if (src == null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(16), dp(18), dp(10));
+        box.setBackgroundColor(BG);
+        box.addView(tileLabel(temp ? "Температура ГП" : "Загрузка ГП", 14, MUTED, false));
+        TextView val = tileLabel("—", 32, TEXT, true);
+        box.addView(val);
+        SparklineView big = new SparklineView(this, temp ? 0xFFF59E0B : 0xFFEF4444, 100f);
+        big.copyFrom(src);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(240));
+        glp.topMargin = dp(12);
+        box.addView(big, glp);
+        box.addView(noteText("Обновляется в реальном времени · раз в 0,5 с"), gap(big));
+
+        amdDialogSpark = big;
+        amdDialogValue = val;
+        amdDialogIsTemp = temp;
+        if (temp) val.setText(amdTemp + " °C");
+        else val.setText(amdLoad + " %");
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(box)
+                .setNegativeButton("Закрыть", null)
+                .create();
+        dlg.setOnDismissListener(d -> {
+            if (amdDialog == dlg) {
+                amdDialog = null;
+                amdDialogSpark = null;
+                amdDialogValue = null;
+            }
+        });
+        amdDialog = dlg;
+        dlg.show();
+    }
+
     private void applyAmdJson(org.json.JSONObject o) {
         if (paused) return;
         amdLoaded = true;
@@ -2025,6 +2079,17 @@ public class MainActivity extends Activity {
         if (amdTempSpark != null && tempNum >= 0) amdTempSpark.addValue(tempNum);
         if (amdLoadGraphVal != null) amdLoadGraphVal.setText(loadNum >= 0 ? loadNum + " %" : "—");
         if (amdTempGraphVal != null) amdTempGraphVal.setText(tempNum >= 0 ? tempNum + " °C" : "—");
+        if (amdDialogSpark != null) {
+            if (amdDialogIsTemp) {
+                if (tempNum >= 0) {
+                    amdDialogSpark.addValue(tempNum);
+                    if (amdDialogValue != null) amdDialogValue.setText(tempNum + " °C");
+                }
+            } else if (loadNum >= 0) {
+                amdDialogSpark.addValue(loadNum);
+                if (amdDialogValue != null) amdDialogValue.setText(loadNum + " %");
+            }
+        }
         if (amdUpdatedView != null) {
             String time = String.valueOf(android.text.format.DateFormat.format(
                     "HH:mm:ss", System.currentTimeMillis()));
