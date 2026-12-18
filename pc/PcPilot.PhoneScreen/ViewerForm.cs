@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Net;
 using System.Net.Http;
 using System.Windows.Forms;
 
@@ -8,14 +9,14 @@ namespace PcPilot.PhoneScreen;
 internal sealed class ViewerForm : Form
 {
     private readonly string _baseUrl;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(2) };
-    private readonly System.Windows.Forms.Timer _timer;
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _topMostItem;
+    private readonly CancellationTokenSource _cts = new();
 
     private Bitmap? _frame;
-    private bool _busy;
     private bool _hasFrame;
+    private long _seq = -1;
     private string _status = "Подключение к PcPilot Server…";
     private bool _fullscreen;
     private FormBorderStyle _prevBorder = FormBorderStyle.Sizable;
@@ -51,16 +52,12 @@ internal sealed class ViewerForm : Form
         };
         DoubleClick += (_, _) => ToggleFullscreen();
 
-        _timer = new System.Windows.Forms.Timer { Interval = 90 };
-        _timer.Tick += async (_, _) => await PollAsync();
-        _timer.Start();
-
-        Shown += (_, _) => { try { _timer.Start(); } catch { } };
+        Shown += (_, _) => { _ = PollLoopAsync(); };
         FormClosed += (_, _) =>
         {
-            _timer.Stop();
-            _timer.Dispose();
+            try { _cts.Cancel(); } catch { }
             _frame?.Dispose();
+            _frame = null;
             _http.Dispose();
         };
     }
@@ -84,58 +81,76 @@ internal sealed class ViewerForm : Form
         }
     }
 
-    private async Task PollAsync()
+    private void ClearFrame()
     {
-        if (_busy) return;
-        _busy = true;
-        try
+        if (_hasFrame || _frame != null)
         {
-            using var resp = await _http.GetAsync(_baseUrl + "/api/screen/frame?t=" + Environment.TickCount64,
-                HttpCompletionOption.ResponseHeadersRead);
-            if (resp.IsSuccessStatusCode)
+            _hasFrame = false;
+            var old = _frame;
+            _frame = null;
+            old?.Dispose();
+            if (Visible) Invalidate();
+        }
+    }
+
+    private async Task PollLoopAsync()
+    {
+        while (!_cts.IsCancellationRequested && !IsDisposed)
+        {
+            try
             {
-                byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
-                if (bytes.Length > 0)
+                string url = _baseUrl + "/api/screen/frame" + (_seq >= 0
+                    ? "?after=" + _seq + "&wait=800"
+                    : "?t=" + Environment.TickCount64);
+                using var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, _cts.Token);
+                if (resp.StatusCode == HttpStatusCode.OK)
                 {
-                    using var ms = new MemoryStream(bytes);
-                    var bmp = new Bitmap(ms);
-                    var old = _frame;
-                    _frame = bmp;
-                    old?.Dispose();
-                    _hasFrame = true;
+                    byte[] bytes = await resp.Content.ReadAsByteArrayAsync(_cts.Token);
+                    if (resp.Headers.TryGetValues("X-Screen-Seq", out var seqValues))
+                    {
+                        string? seqText = seqValues.FirstOrDefault();
+                        if (long.TryParse(seqText, out long parsedSeq) && parsedSeq >= 0) _seq = parsedSeq;
+                    }
+                    if (bytes.Length > 0)
+                    {
+                        var bmp = await Task.Run(() =>
+                        {
+                            using var ms = new MemoryStream(bytes);
+                            return new Bitmap(ms);
+                        }, _cts.Token);
+                        var old = _frame;
+                        _frame = bmp;
+                        old?.Dispose();
+                        _hasFrame = true;
+                        if (Visible) Invalidate();
+                        continue;
+                    }
+                }
+                else if (resp.StatusCode == HttpStatusCode.NoContent)
+                {
+                    continue;
+                }
+                else
+                {
+                    ClearFrame();
+                    _status = resp.StatusCode == HttpStatusCode.NotFound
+                        ? "Ожидание экрана телефона…\nЗапустите показ экрана в PcPilot на телефоне"
+                        : "Сервер PcPilot ответил ошибкой " + (int)resp.StatusCode;
                     if (Visible) Invalidate();
-                    return;
+                    await Task.Delay(200, _cts.Token);
                 }
             }
-
-            if (_hasFrame)
+            catch (OperationCanceledException)
             {
-                _hasFrame = false;
-                var old = _frame;
-                _frame = null;
-                old?.Dispose();
-                Invalidate();
+                break;
             }
-            _status = resp.StatusCode == System.Net.HttpStatusCode.NotFound
-                ? "Ожидание экрана телефона…\nЗапустите показ экрана в PcPilot на телефоне"
-                : "Сервер PcPilot ответил ошибкой " + (int)resp.StatusCode;
-            if (Visible) Invalidate();
-        }
-        catch
-        {
-            if (_hasFrame || _frame != null)
+            catch
             {
-                _hasFrame = false;
-                var old = _frame;
-                _frame = null;
-                old?.Dispose();
+                ClearFrame();
+                _status = "Нет связи с PcPilot Server\nПроверьте, что сервер запущен на этом ПК";
+                if (Visible) Invalidate();
+                try { await Task.Delay(500, _cts.Token); } catch { break; }
             }
-            _status = "Нет связи с PcPilot Server\nПроверьте, что сервер запущен на этом ПК";
-            if (Visible) Invalidate();
-        }
-        finally
-        {
-            _busy = false;
         }
     }
 

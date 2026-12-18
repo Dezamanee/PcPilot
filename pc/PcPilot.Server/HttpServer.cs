@@ -30,11 +30,15 @@ internal sealed class HttpServer : IDisposable
         "justify-content:center;color:#7fa6c7;font:600 44px 'Segoe UI',Arial,sans-serif;text-align:center}" +
         "</style></head><body><img id=\"f\" alt=\"\">" +
         "<div id=\"msg\">Ожидание экрана телефона…</div><script>" +
-        "var f=document.getElementById('f'),msg=document.getElementById('msg'),lastOk=0;" +
+        "var f=document.getElementById('f'),msg=document.getElementById('msg'),lastOk=0,seq=-1,url=null;" +
         "f.onload=function(){f.style.display='block';msg.style.display='none';lastOk=Date.now();};" +
         "f.onerror=function(){};" +
-        "setInterval(function(){if(Date.now()-lastOk>2500){f.style.display='none';msg.style.display='flex';}" +
-        "f.src='/api/screen/frame?t='+Date.now();},100);" +
+        "setInterval(function(){if(Date.now()-lastOk>2500){f.style.display='none';msg.style.display='flex';}},200);" +
+        "(function loop(){fetch('/api/screen/frame?after='+seq+'&wait=800',{cache:'no-store'}).then(function(r){" +
+        "if(r.status===200){var s=parseInt(r.headers.get('X-Screen-Seq')||'-1',10);if(!isNaN(s)&&s>=0)seq=s;" +
+        "return r.blob().then(function(b){var u=URL.createObjectURL(b);var old=url;url=u;f.src=u;" +
+        "if(old)setTimeout(function(){try{URL.revokeObjectURL(old);}catch(e){}},1500);setTimeout(loop,0);});}" +
+        "setTimeout(loop,r.status===404?250:10);}).catch(function(){setTimeout(loop,500);});})();" +
         "</script></body></html>";
 
     public int Port { get; }
@@ -116,19 +120,25 @@ internal sealed class HttpServer : IDisposable
         {
             try
             {
+                try { client.NoDelay = true; } catch { }
                 using var stream = client.GetStream();
+                while (!_cts.IsCancellationRequested)
+                {
                 var request = await ReadRequestAsync(stream);
-                if (request == null) return;
-                var (method, path, query, requestBody) = request.Value;
+                if (request == null) break;
+                var (method, path, query, requestBody, closeRequested) = request.Value;
 
                 if (method == "OPTIONS")
                 {
-                    await WriteResponseAsync(stream, 204, null, Array.Empty<byte>());
-                    return;
+                    await WriteResponseAsync(stream, 204, null, Array.Empty<byte>(), null, !closeRequested);
+                    if (closeRequested) break;
+                    continue;
                 }
 
-                byte[] body;
+                byte[] body = Array.Empty<byte>();
                 int status = 200;
+                bool responseSent = false;
+                bool closeAfter = closeRequested;
                 object phoneState = new
                 {
                     online = _presence.Online,
@@ -278,15 +288,41 @@ internal sealed class HttpServer : IDisposable
                             body = JsonSerializer.SerializeToUtf8Bytes(new { ok = true }, JsonOpts);
                             break;
                         }
-                        var (jpeg, age) = _screen.GetLatest();
+                        long afterSeq = -1;
+                        if (query.TryGetValue("after", out var afterStr)
+                            && long.TryParse(afterStr, out var parsedAfter))
+                        {
+                            afterSeq = parsedAfter;
+                        }
+                        int waitMs = 0;
+                        if (afterSeq >= 0)
+                        {
+                            waitMs = 600;
+                            if (query.TryGetValue("wait", out var waitStr)
+                                && int.TryParse(waitStr, out var parsedWait))
+                            {
+                                waitMs = Math.Clamp(parsedWait, 0, 1500);
+                            }
+                        }
+                        var frame = _screen.WaitForFrame(afterSeq, waitMs);
+                        byte[]? jpeg = frame.Jpeg;
+                        int age = frame.AgeMs;
                         if (jpeg == null || jpeg.Length == 0 || age < 0 || age > 3000)
                         {
                             body = JsonSerializer.SerializeToUtf8Bytes(new { error = "no frame" }, JsonOpts);
                             status = 404;
                             break;
                         }
-                        await WriteResponseAsync(stream, 200, "image/jpeg", jpeg);
-                        return;
+                        if (!frame.HasNew)
+                        {
+                            status = 204;
+                            body = Array.Empty<byte>();
+                            break;
+                        }
+                        await WriteResponseAsync(stream, 200, "image/jpeg", jpeg,
+                            "X-Screen-Seq: " + frame.Seq, !closeRequested);
+                        responseSent = true;
+                        break;
                     }
                     case "/api/screen/info":
                     {
@@ -314,11 +350,14 @@ internal sealed class HttpServer : IDisposable
                         break;
                     case "/screen":
                         await WriteResponseAsync(stream, 200, "text/html; charset=utf-8",
-                            Encoding.UTF8.GetBytes(ScreenPageHtml));
-                        return;
+                            Encoding.UTF8.GetBytes(ScreenPageHtml), null, !closeRequested);
+                        responseSent = true;
+                        break;
                     case "/api/screen/stream":
                         await StreamScreenAsync(stream, _cts.Token);
-                        return;
+                        responseSent = true;
+                        closeAfter = true;
+                        break;
                     case "/api/vcam/status":
                         body = JsonSerializer.SerializeToUtf8Bytes(new
                         {
@@ -353,7 +392,10 @@ internal sealed class HttpServer : IDisposable
                         break;
                 }
 
-                await WriteResponseAsync(stream, status, "application/json; charset=utf-8", body);
+                if (!responseSent)
+                    await WriteResponseAsync(stream, status, "application/json; charset=utf-8", body, null, !closeRequested);
+                if (closeAfter) break;
+                }
             }
             catch
             {
@@ -361,7 +403,7 @@ internal sealed class HttpServer : IDisposable
         }
     }
 
-    private static async Task<(string method, string path, Dictionary<string, string> query, byte[] body)?> ReadRequestAsync(NetworkStream stream)
+    private static async Task<(string method, string path, Dictionary<string, string> query, byte[] body, bool closeRequested)?> ReadRequestAsync(NetworkStream stream)
     {
         var buffer = new byte[16384];
         using var ms = new MemoryStream();
@@ -382,13 +424,22 @@ internal sealed class HttpServer : IDisposable
         if (first.Length < 2) return null;
 
         int contentLength = 0;
+        bool closeRequested = !(first.Length >= 3 && first[2].Equals("HTTP/1.1", StringComparison.OrdinalIgnoreCase));
         for (int i = 1; i < lines.Length; i++)
         {
             string line = lines[i];
             int colon = line.IndexOf(':');
-            if (colon > 0 && line.Substring(0, colon).Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            if (colon <= 0) continue;
+            string name = line.Substring(0, colon).Trim();
+            string value = line.Substring(colon + 1).Trim();
+            if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
             {
-                int.TryParse(line.Substring(colon + 1).Trim(), out contentLength);
+                int.TryParse(value, out contentLength);
+            }
+            else if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase))
+            {
+                if (value.Contains("close", StringComparison.OrdinalIgnoreCase)) closeRequested = true;
+                else if (value.Contains("keep-alive", StringComparison.OrdinalIgnoreCase)) closeRequested = false;
             }
         }
         if (contentLength < 0) contentLength = 0;
@@ -413,7 +464,7 @@ internal sealed class HttpServer : IDisposable
         int q = target.IndexOf('?');
         string path = q >= 0 ? target.Substring(0, q) : target;
         string queryString = q >= 0 ? target.Substring(q + 1) : "";
-        return (method, path, ParseQuery(queryString), body);
+        return (method, path, ParseQuery(queryString), body, closeRequested);
     }
 
     private static Dictionary<string, string> ParseQuery(string query)
@@ -483,7 +534,8 @@ internal sealed class HttpServer : IDisposable
         return -1;
     }
 
-    private static async Task WriteResponseAsync(NetworkStream stream, int status, string? contentType, byte[] body)
+    private static async Task WriteResponseAsync(NetworkStream stream, int status, string? contentType, byte[] body,
+        string? extraHeaders = null, bool keepAlive = false)
     {
         string reason = status switch
         {
@@ -495,13 +547,15 @@ internal sealed class HttpServer : IDisposable
 
         var header = new StringBuilder();
         header.Append("HTTP/1.1 ").Append(status).Append(' ').Append(reason).Append("\r\n");
-        if (contentType != null) header.Append("Content-Type: ").Append(contentType).Append("\r\n");
+        if (contentType != null && status != 204) header.Append("Content-Type: ").Append(contentType).Append("\r\n");
         header.Append("Content-Length: ").Append(body.Length).Append("\r\n");
         header.Append("Access-Control-Allow-Origin: *\r\n");
         header.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
         header.Append("Access-Control-Allow-Headers: Content-Type\r\n");
+        header.Append("Access-Control-Expose-Headers: X-Screen-Seq\r\n");
         header.Append("Cache-Control: no-store\r\n");
-        header.Append("Connection: close\r\n\r\n");
+        if (!string.IsNullOrEmpty(extraHeaders)) header.Append(extraHeaders).Append("\r\n");
+        header.Append(keepAlive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n");
 
         byte[] headerBytes = Encoding.ASCII.GetBytes(header.ToString());
         await stream.WriteAsync(headerBytes, 0, headerBytes.Length);

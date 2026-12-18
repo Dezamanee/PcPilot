@@ -1,6 +1,6 @@
 {
-  "versionCode": 18,
-  "versionName": "1.17",
+  "versionCode": 19,
+  "versionName": "1.18",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Вентилятор AMD теперь реально регулируется: скорость в процентах (0–100 %) и авторежим через Overdrive5 (на RX 590 OverdriveN не применялся)."
+  "notes": "Показ экрана телефона ускорен до 30–60 fps: снят лимит кадров, передача через long-poll и keep-alive, без пересоздания битмапов."
 }

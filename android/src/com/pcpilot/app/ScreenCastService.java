@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
@@ -25,10 +26,10 @@ import android.util.DisplayMetrics;
 import android.view.WindowManager;
 
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ScreenCastService extends Service {
 
@@ -38,18 +39,28 @@ public class ScreenCastService extends Service {
     private static final String CHANNEL = "screencast";
     private static final int NOTIF_ID = 7;
     private static final int MAX_WIDTH = 540;
-    private static final long FRAME_INTERVAL_MS = 120;
+    private static final int JPEG_QUALITY = 55;
+    private static final long MIN_FRAME_INTERVAL_MS = 16;
 
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
     private HandlerThread imageThread;
     private Handler imageHandler;
+    private Thread uploadThread;
+    private volatile boolean uploading = false;
+    private final Object uploadLock = new Object();
+    private byte[] pendingJpeg = null;
+    private boolean pendingReady = false;
     private String host = "";
     private int port = 8081;
     private long lastSend = 0;
     private boolean sendErrorReported = false;
-    private final AtomicBoolean busy = new AtomicBoolean(false);
+
+    private Bitmap paddedBitmap;
+    private Bitmap croppedBitmap;
+    private Canvas cropCanvas;
+    private final ByteArrayOutputStream jpegBuffer = new ByteArrayOutputStream(128 * 1024);
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -84,6 +95,7 @@ public class ScreenCastService extends Service {
                     stopSelf();
                 }
             }, null);
+            startUploader();
             startCapture();
             Running = true;
             report("показ запущен");
@@ -140,6 +152,30 @@ public class ScreenCastService extends Service {
                 .build();
     }
 
+    private void startUploader() {
+        uploading = true;
+        uploadThread = new Thread(() -> {
+            while (uploading) {
+                byte[] jpeg;
+                synchronized (uploadLock) {
+                    while (uploading && !pendingReady) {
+                        try {
+                            uploadLock.wait(100);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                    if (!uploading) return;
+                    jpeg = pendingJpeg;
+                    pendingJpeg = null;
+                    pendingReady = false;
+                }
+                if (jpeg != null && jpeg.length > 0) sendFrame(jpeg);
+            }
+        }, "PcPilotUpload");
+        uploadThread.start();
+    }
+
     private void startCapture() {
         int srcW;
         int srcH;
@@ -158,7 +194,7 @@ public class ScreenCastService extends Service {
         final int w = Math.max(2, ((int) Math.round(srcW * scale)) & ~1);
         final int h = Math.max(2, ((int) Math.round(srcH * scale)) & ~1);
 
-        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
         display = projection.createVirtualDisplay("PcPilotScreen", w, h, dm.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, null);
 
@@ -167,27 +203,26 @@ public class ScreenCastService extends Service {
         imageHandler = new Handler(imageThread.getLooper());
 
         reader.setOnImageAvailableListener(imageReader -> {
-            if (!busy.compareAndSet(false, true)) {
-                Image skip = null;
-                try { skip = imageReader.acquireLatestImage(); } catch (Exception ignored) { }
-                if (skip != null) skip.close();
-                return;
-            }
             Image image = null;
             try {
                 image = imageReader.acquireLatestImage();
                 if (image == null) return;
                 long now = SystemClock.elapsedRealtime();
-                if (now - lastSend < FRAME_INTERVAL_MS) return;
+                if (now - lastSend < MIN_FRAME_INTERVAL_MS) return;
                 lastSend = now;
                 byte[] jpeg = imageToJpeg(image, w, h);
-                if (jpeg != null) sendFrame(jpeg);
+                if (jpeg != null && jpeg.length > 0) {
+                    synchronized (uploadLock) {
+                        pendingJpeg = jpeg;
+                        pendingReady = true;
+                        uploadLock.notifyAll();
+                    }
+                }
             } catch (Exception ignored) {
             } finally {
                 if (image != null) {
                     try { image.close(); } catch (Exception ignored) { }
                 }
-                busy.set(false);
             }
         }, imageHandler);
     }
@@ -200,14 +235,28 @@ public class ScreenCastService extends Service {
         int rowPadding = rowStride - pixelStride * w;
         int bitmapW = w + rowPadding / pixelStride;
 
-        Bitmap padded = Bitmap.createBitmap(bitmapW, h, Bitmap.Config.ARGB_8888);
-        padded.copyPixelsFromBuffer(buffer);
-        Bitmap frame = Bitmap.createBitmap(padded, 0, 0, w, h);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        frame.compress(Bitmap.CompressFormat.JPEG, 55, out);
-        if (padded != frame) padded.recycle();
-        frame.recycle();
-        return out.toByteArray();
+        if (paddedBitmap == null || paddedBitmap.getWidth() != bitmapW || paddedBitmap.getHeight() != h) {
+            paddedBitmap = Bitmap.createBitmap(bitmapW, h, Bitmap.Config.ARGB_8888);
+        }
+        buffer.rewind();
+        paddedBitmap.copyPixelsFromBuffer(buffer);
+
+        Bitmap outBitmap;
+        if (bitmapW == w) {
+            outBitmap = paddedBitmap;
+        } else {
+            if (croppedBitmap == null || croppedBitmap.getWidth() != w || croppedBitmap.getHeight() != h) {
+                croppedBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                cropCanvas = new Canvas(croppedBitmap);
+            }
+            if (cropCanvas == null) cropCanvas = new Canvas(croppedBitmap);
+            cropCanvas.drawBitmap(paddedBitmap, 0, 0, null);
+            outBitmap = croppedBitmap;
+        }
+
+        jpegBuffer.reset();
+        outBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuffer);
+        return jpegBuffer.toByteArray();
     }
 
     private void sendFrame(byte[] jpeg) {
@@ -224,14 +273,18 @@ public class ScreenCastService extends Service {
             OutputStream os = conn.getOutputStream();
             os.write(jpeg);
             os.close();
-            conn.getResponseCode();
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (in != null) {
+                byte[] tmp = new byte[256];
+                while (in.read(tmp) > 0) { }
+                in.close();
+            }
         } catch (Exception e) {
             if (!sendErrorReported) {
                 sendErrorReported = true;
                 report("ошибка отправки кадра: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
-        } finally {
-            if (conn != null) conn.disconnect();
         }
     }
 
@@ -239,6 +292,17 @@ public class ScreenCastService extends Service {
     public void onDestroy() {
         boolean wasRunning = Running;
         Running = false;
+        uploading = false;
+        synchronized (uploadLock) {
+            pendingJpeg = null;
+            pendingReady = false;
+            uploadLock.notifyAll();
+        }
+        Thread ut = uploadThread;
+        uploadThread = null;
+        if (ut != null && ut != Thread.currentThread()) {
+            try { ut.join(400); } catch (InterruptedException ignored) { }
+        }
         try { if (display != null) display.release(); } catch (Exception ignored) { }
         display = null;
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
@@ -246,6 +310,9 @@ public class ScreenCastService extends Service {
         try { if (imageThread != null) imageThread.quitSafely(); } catch (Exception ignored) { }
         imageThread = null;
         imageHandler = null;
+        paddedBitmap = null;
+        croppedBitmap = null;
+        cropCanvas = null;
         try {
             if (projection != null) {
                 MediaProjection p = projection;

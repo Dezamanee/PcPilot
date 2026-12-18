@@ -7,6 +7,9 @@ internal sealed class ScreenViewerForm : Form
 {
     private readonly ScreenHub _hub;
     private readonly System.Windows.Forms.Timer _timer;
+    private Bitmap? _bmp;
+    private long _lastSeq = -1;
+    private bool _waiting = true;
     private bool _fullscreen;
     private bool _exiting;
     private FormBorderStyle _prevBorder = FormBorderStyle.Sizable;
@@ -46,12 +49,42 @@ internal sealed class ScreenViewerForm : Form
             }
         };
 
-        _timer = new System.Windows.Forms.Timer { Interval = 80 };
-        _timer.Tick += (_, _) =>
-        {
-            if (Visible) Invalidate();
-        };
+        _timer = new System.Windows.Forms.Timer { Interval = 16 };
+        _timer.Tick += (_, _) => PullFrame();
         _timer.Start();
+    }
+
+    private void PullFrame()
+    {
+        if (!Visible) return;
+        var (jpeg, seq, age) = _hub.GetLatestFrame();
+        if (jpeg == null || jpeg.Length == 0 || age < 0 || age > 3000)
+        {
+            if (!_waiting || _bmp != null)
+            {
+                _bmp?.Dispose();
+                _bmp = null;
+                _waiting = true;
+                _lastSeq = -1;
+                Invalidate();
+            }
+            return;
+        }
+        if (seq == _lastSeq) return;
+        _lastSeq = seq;
+        try
+        {
+            using var ms = new MemoryStream(jpeg);
+            var bmp = new Bitmap(ms);
+            var old = _bmp;
+            _bmp = bmp;
+            old?.Dispose();
+            _waiting = false;
+            Invalidate();
+        }
+        catch
+        {
+        }
     }
 
     private void ToggleFullscreen()
@@ -79,8 +112,7 @@ internal sealed class ScreenViewerForm : Form
         Graphics g = e.Graphics;
         g.Clear(BackColor);
 
-        var (jpeg, age) = _hub.GetLatest();
-        if (jpeg == null || age < 0 || age > 3000)
+        if (_bmp == null)
         {
             TextRenderer.DrawText(g, "Ожидание экрана телефона…", Font, ClientRectangle, ForeColor,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -89,16 +121,14 @@ internal sealed class ScreenViewerForm : Form
 
         try
         {
-            using var ms = new MemoryStream(jpeg);
-            using var bmp = new Bitmap(ms);
-            double scale = Math.Min((double)ClientSize.Width / bmp.Width,
-                (double)ClientSize.Height / bmp.Height);
-            int dw = Math.Max(1, (int)(bmp.Width * scale));
-            int dh = Math.Max(1, (int)(bmp.Height * scale));
+            double scale = Math.Min((double)ClientSize.Width / _bmp.Width,
+                (double)ClientSize.Height / _bmp.Height);
+            int dw = Math.Max(1, (int)(_bmp.Width * scale));
+            int dh = Math.Max(1, (int)(_bmp.Height * scale));
             int dx = (ClientSize.Width - dw) / 2;
             int dy = (ClientSize.Height - dh) / 2;
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            g.DrawImage(bmp, new Rectangle(dx, dy, dw, dh));
+            g.DrawImage(_bmp, new Rectangle(dx, dy, dw, dh));
         }
         catch
         {
@@ -109,6 +139,8 @@ internal sealed class ScreenViewerForm : Form
     {
         _exiting = true;
         _timer.Stop();
+        _bmp?.Dispose();
+        _bmp = null;
         Close();
         Dispose();
     }
