@@ -1,6 +1,6 @@
 {
-  "versionCode": 41,
-  "versionName": "1.40",
+  "versionCode": 42,
+  "versionName": "1.41",
   "apkUrl": "https://raw.githubusercontent.com/Dezamanee/PcPilot/main/dist/PcPilot.apk",
-  "notes": "Вместо плитки «Настройки» — выдвижное меню слева (кнопка ☰): Справка, Настройки, Профиль и Обновления."
+  "notes": "В меню слева профиль теперь вверху: круглая аватарка с буквой и никнейм (имя ПК); нажатие открывает раздел «Профиль»."
 }

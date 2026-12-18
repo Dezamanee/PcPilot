@@ -59,6 +59,8 @@ public class MainActivity extends Activity {
     private TextView backBtn;
     private View drawerScrim;
     private LinearLayout drawerPanel;
+    private TextView drawerAvatarView;
+    private TextView drawerNickView;
     private boolean drawerOpen = false;
     private int drawerWidthPx = 0;
     private int tab = HOME_TAB;
@@ -285,25 +287,54 @@ public class MainActivity extends Activity {
         panel.setPadding(dp(16), dp(22), dp(14), dp(16));
         panel.setElevation(dp(12));
 
-        TextView logo = tileLabel("PcPilot", 22, TEXT, true);
-        panel.addView(logo);
-        panel.addView(tileLabel("пульт компьютера", 12, MUTED, false));
+        LinearLayout profile = new LinearLayout(this);
+        profile.setOrientation(LinearLayout.HORIZONTAL);
+        profile.setGravity(Gravity.CENTER_VERTICAL);
+        profile.setPadding(dp(4), dp(2), dp(4), dp(10));
+        profile.setClickable(true);
+        profile.setOnClickListener(v -> {
+            closeDrawer();
+            selectTab(TAB_PROFILE);
+        });
+        pressFeedback(profile);
+
+        TextView avatar = new TextView(this);
+        drawerAvatarView = avatar;
+        avatar.setTextSize(22);
+        avatar.setTextColor(0xFFFFFFFF);
+        avatar.setTypeface(null, android.graphics.Typeface.BOLD);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(round(0xFF7C3AED, 999, 0));
+        avatar.setText(profileInitial());
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        alp.rightMargin = dp(12);
+        profile.addView(avatar, alp);
+
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        profile.addView(names, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        drawerNickView = tileLabel(profileNick(), 18, TEXT, true);
+        drawerNickView.setSingleLine(true);
+        drawerNickView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        names.addView(drawerNickView);
+
+        panel.addView(profile);
 
         TextView sep = new TextView(this);
         panel.addView(sep, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         sep.setBackgroundColor(STROKE);
         LinearLayout.LayoutParams sepLp = (LinearLayout.LayoutParams) sep.getLayoutParams();
-        sepLp.topMargin = dp(16);
-        sepLp.bottomMargin = dp(10);
+        sepLp.topMargin = dp(10);
+        sepLp.bottomMargin = dp(6);
         sep.setLayoutParams(sepLp);
 
         panel.addView(drawerItem("Справка", "Как подключить и что умеет", 0xFF2563EB,
                 () -> selectTab(TAB_HELP)));
         panel.addView(drawerItem("Настройки", "Адрес ПК, порт и токен", 0xFF0D9488,
                 () -> selectTab(TAB_SETTINGS)));
-        panel.addView(drawerItem("Профиль", "Сведения о подключении", 0xFF7C3AED,
-                () -> selectTab(TAB_PROFILE)));
         panel.addView(drawerItem("Обновления", "Версия и установка новой", 0xFFEA580C,
                 () -> selectTab(TAB_UPDATES)));
 
@@ -317,6 +348,22 @@ public class MainActivity extends Activity {
         panel.addView(close);
 
         return panel;
+    }
+
+    private String profileNick() {
+        if (!pcName.isEmpty()) return pcName;
+        if (!host.isEmpty()) return host;
+        return "PcPilot";
+    }
+
+    private String profileInitial() {
+        String n = profileNick();
+        return n.isEmpty() ? "P" : n.substring(0, 1).toUpperCase();
+    }
+
+    private void refreshDrawerProfile() {
+        if (drawerNickView != null) drawerNickView.setText(profileNick());
+        if (drawerAvatarView != null) drawerAvatarView.setText(profileInitial());
     }
 
     private View drawerItem(String title, String sub, int color, final Runnable onClick) {
@@ -352,6 +399,7 @@ public class MainActivity extends Activity {
     private void openDrawer() {
         if (drawerOpen || drawerPanel == null) return;
         drawerOpen = true;
+        refreshDrawerProfile();
         drawerPanel.setVisibility(View.VISIBLE);
         drawerPanel.setTranslationX(-drawerWidthPx);
         drawerPanel.animate().translationX(0f).setDuration(260)
