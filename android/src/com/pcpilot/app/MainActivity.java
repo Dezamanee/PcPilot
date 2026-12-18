@@ -524,7 +524,9 @@ public class MainActivity extends Activity {
         blp.topMargin = dp(16);
         btn.setOnClickListener(v -> {
             if (ScreenCastService.Running) {
-                stopService(new Intent(this, ScreenCastService.class));
+                Intent stop = new Intent(this, ScreenCastService.class);
+                stop.setAction(ScreenCastService.ACTION_STOP);
+                startService(stop);
                 return;
             }
             if (host.isEmpty()) {
@@ -544,9 +546,49 @@ public class MainActivity extends Activity {
             }
         });
         card.addView(btn, blp);
+
+        Button keepOn = new Button(this);
+        keepOn.setAllCaps(false);
+        keepOn.setText("Не выключать экран при трансляции");
+        keepOn.setTextSize(14);
+        keepOn.setTextColor(TEXT);
+        keepOn.setBackground(round(FIELD, 12, STROKE));
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        klp.topMargin = dp(10);
+        keepOn.setOnClickListener(v -> {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            keepOn.setText("Экран не гаснет — можно свернуть");
+            Toast.makeText(this, "Экран не будет гаснуть, пока приложение открыто", Toast.LENGTH_SHORT).show();
+        });
+        card.addView(keepOn, klp);
+
+        Button batt = new Button(this);
+        batt.setAllCaps(false);
+        batt.setText("Разрешить работу в фоне (батарея)");
+        batt.setTextSize(14);
+        batt.setTextColor(TEXT);
+        batt.setBackground(round(FIELD, 12, STROKE));
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        blp2.topMargin = dp(10);
+        batt.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                startActivity(i);
+                Toast.makeText(this, "Найдите PcPilot и разрешите работу без ограничений", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) { }
+            }
+        });
+        card.addView(batt, blp2);
+
         box.addView(card, gap(card));
 
-        box.addView(noteText("OBS запустится сам в трее и включит виртуальную камеру; при остановке показа камера выключится."), gap(box));
+        box.addView(noteText("OBS запустится сам в трее и включит виртуальную камеру; при остановке показа камера выключится. Трансляция идёт в фоновом сервисе, но системный ограничитель батареи может остановить её — разрешите работу в фоне и не выключайте экран."), gap(box));
         return wrapScroll(box);
     }
 

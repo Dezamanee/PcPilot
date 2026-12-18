@@ -3,6 +3,7 @@ package com.pcpilot.app;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -21,6 +22,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
@@ -33,6 +35,7 @@ import java.net.URL;
 
 public class ScreenCastService extends Service {
 
+    public static final String ACTION_STOP = "com.pcpilot.app.STOP_SCREENCAST";
     public static volatile boolean Running = false;
     public static volatile String LastStatus = "";
 
@@ -41,6 +44,7 @@ public class ScreenCastService extends Service {
     private static final int MAX_WIDTH = 540;
     private static final int JPEG_QUALITY = 55;
     private static final long MIN_FRAME_INTERVAL_MS = 16;
+    private static final long FRAME_GAP_TIMEOUT_MS = 1500;
 
     private MediaProjection projection;
     private VirtualDisplay display;
@@ -52,10 +56,13 @@ public class ScreenCastService extends Service {
     private final Object uploadLock = new Object();
     private byte[] pendingJpeg = null;
     private boolean pendingReady = false;
-    private String host = "";
-    private int port = 8081;
-    private long lastSend = 0;
-    private boolean sendErrorReported = false;
+    private volatile String host = "";
+    private volatile int port = 8081;
+    private volatile long lastSend = 0;
+    private volatile boolean sendErrorReported = false;
+    private volatile boolean userStopped = false;
+    private volatile int restartCount = 0;
+    private PowerManager.WakeLock wakeLock;
 
     private Bitmap paddedBitmap;
     private Bitmap croppedBitmap;
@@ -64,6 +71,11 @@ public class ScreenCastService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            userStopped = true;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent == null) {
             stopSelf();
             return START_NOT_STICKY;
@@ -82,6 +94,7 @@ public class ScreenCastService extends Service {
 
         try {
             startForegroundSafe(buildNotification());
+            acquireWakeLock();
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             projection = mpm.getMediaProjection(code, data);
             if (projection == null) {
@@ -92,6 +105,8 @@ public class ScreenCastService extends Service {
             projection.registerCallback(new MediaProjection.Callback() {
                 @Override
                 public void onStop() {
+                    Running = false;
+                    report(userStopped ? "показ остановлен" : "захват экрана прерван системой");
                     stopSelf();
                 }
             }, null);
@@ -99,11 +114,34 @@ public class ScreenCastService extends Service {
             startCapture();
             Running = true;
             report("показ запущен");
+            startWatchdog();
         } catch (Throwable e) {
             report("ошибка запуска: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             stopSelf();
         }
-        return START_NOT_STICKY;
+        return START_STICKY;
+    }
+
+    private void acquireWakeLock() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PcPilot:ScreenCast");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null) {
+                if (wakeLock.isHeld()) wakeLock.release();
+                wakeLock = null;
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void report(final String msg) {
@@ -144,11 +182,19 @@ public class ScreenCastService extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Трансляция экрана",
                 NotificationManager.IMPORTANCE_LOW);
         nm.createNotificationChannel(ch);
+        Intent stopIntent = new Intent(this, ScreenCastService.class);
+        stopIntent.setAction(ACTION_STOP);
+        int flags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent pi = PendingIntent.getService(this, 0, stopIntent, flags);
         return new Notification.Builder(this, CHANNEL)
                 .setContentTitle("PcPilot")
                 .setContentText("Экран телефона транслируется на ПК")
                 .setSmallIcon(android.R.drawable.ic_menu_share)
                 .setOngoing(true)
+                .addAction(new Notification.Action.Builder(
+                        android.R.drawable.ic_menu_close_clear_cancel, "Остановить", pi).build())
                 .build();
     }
 
@@ -208,7 +254,7 @@ public class ScreenCastService extends Service {
                 image = imageReader.acquireLatestImage();
                 if (image == null) return;
                 long now = SystemClock.elapsedRealtime();
-                if (now - lastSend < MIN_FRAME_INTERVAL_MS) return;
+                if (lastSend != 0 && now - lastSend < MIN_FRAME_INTERVAL_MS) return;
                 lastSend = now;
                 byte[] jpeg = imageToJpeg(image, w, h);
                 if (jpeg != null && jpeg.length > 0) {
@@ -225,6 +271,37 @@ public class ScreenCastService extends Service {
                 }
             }
         }, imageHandler);
+    }
+
+    private void startWatchdog() {
+        if (imageHandler == null) return;
+        imageHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!Running) return;
+                long now = SystemClock.elapsedRealtime();
+                if (lastSend == 0 || now - lastSend > FRAME_GAP_TIMEOUT_MS) {
+                    try {
+                        if (display != null) {
+                            display.release();
+                        }
+                        int n = reader != null ? reader.getWidth() : 0;
+                        int m = reader != null ? reader.getHeight() : 0;
+                        if (n > 0 && m > 0 && projection != null) {
+                            display = projection.createVirtualDisplay("PcPilotScreen", n, m,
+                                    getResources().getDisplayMetrics().densityDpi,
+                                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                                    reader.getSurface(), null, null);
+                            restartCount++;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (Running && imageHandler != null) {
+                    imageHandler.postDelayed(this, 1000);
+                }
+            }
+        }, 1000);
     }
 
     private byte[] imageToJpeg(Image image, int w, int h) {
@@ -274,6 +351,7 @@ public class ScreenCastService extends Service {
             os.write(jpeg);
             os.close();
             int code = conn.getResponseCode();
+            if (code < 400) sendErrorReported = false;
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             if (in != null) {
                 byte[] tmp = new byte[256];
@@ -292,7 +370,11 @@ public class ScreenCastService extends Service {
     public void onDestroy() {
         boolean wasRunning = Running;
         Running = false;
+        if (!userStopped) {
+            LastStatus = "показ остановлен";
+        }
         uploading = false;
+        releaseWakeLock();
         synchronized (uploadLock) {
             pendingJpeg = null;
             pendingReady = false;
@@ -320,8 +402,7 @@ public class ScreenCastService extends Service {
                 p.stop();
             }
         } catch (Exception ignored) { }
-        if (wasRunning) {
-            report("показ остановлен");
+        if (wasRunning || userStopped) {
             notifyStopped();
         }
         super.onDestroy();
